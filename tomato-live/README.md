@@ -1,6 +1,6 @@
 # Tomato Live — Order Dispatch & Live Tracking Backend
 
-Production-grade Spring Boot 3.x (Java 21) backend for **India AI Open Round 2 – Software Engineer (Backend)**.
+Production-grade Spring Boot 3.x (Java 21) backend .
 
 Handles high-frequency rider GPS ingestion (Redis GEO), asynchronous order dispatch (Apache Kafka + background worker), concurrency-safe rider offer acceptance (zero double assignment, strict capacity bounds), real-time customer tracking with dynamic ETA (Server-Sent Events), HMAC-SHA256 payment webhook verification, and tool-grounded AI customer support.
 
