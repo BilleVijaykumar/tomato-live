@@ -27,11 +27,15 @@ export async function POST(request: NextRequest) {
     };
 
     const response = NextResponse.json({ user }, { status: 201 });
-    response.cookies.set(AUTH_COOKIE_NAME, token, authCookieOptions(expiresIn ?? 86400));
+    response.cookies.set(AUTH_COOKIE_NAME, token, authCookieOptions(expiresIn ?? 86400, request));
     return response;
-  } catch {
+  } catch (err) {
+    console.error(`[auth/register] upstream error targeting ${getBackendBaseUrl()}:`, err);
     return NextResponse.json(
-      { code: "BACKEND_UNAVAILABLE", message: "Unable to connect to Tomato Live backend." },
+      {
+        code: "BACKEND_UNAVAILABLE",
+        message: "Unable to connect to Tomato Live backend.",
+      },
       { status: 503 }
     );
   }

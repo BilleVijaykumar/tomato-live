@@ -25,7 +25,15 @@ import { Skeleton } from "@/components/ui/card";
 export default function HomePage() {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
-  const { restaurants, isLoading, isUsingShowcase } = useRestaurants();
+  const {
+    restaurants,
+    showcaseRestaurants,
+    source,
+    errorMessage,
+    errorStatus,
+    isLoading,
+    refetch,
+  } = useRestaurants();
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -143,13 +151,18 @@ export default function HomePage() {
       <section className="mx-auto mt-16 max-w-7xl px-4 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="font-display text-2xl font-extrabold text-[#171717]">
-                Featured Restaurants
+                {source === "live" ? "Live Restaurants" : "Featured Restaurants"}
               </h2>
-              {isUsingShowcase && (
+              {source === "unauthenticated" && (
                 <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
                   Preview catalog — sign in to load live kitchens
+                </span>
+              )}
+              {source === "live" && (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  Connected to live backend
                 </span>
               )}
             </div>
@@ -164,6 +177,42 @@ export default function HomePage() {
           </Link>
         </div>
 
+        {source === "error" && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800">
+            <div>
+              <p className="font-bold">Could not load live restaurants from the backend</p>
+              <p className="mt-0.5 text-xs text-red-700">
+                {errorMessage}
+                {errorStatus ? ` (HTTP ${errorStatus})` : ""}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {errorStatus === 401 && (
+                <Link href="/login">
+                  <Button size="sm">Sign in again</Button>
+                </Link>
+              )}
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>
+                Retry
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {source === "empty" && (
+          <div className="mt-6 rounded-2xl border border-dashed border-neutral-300 bg-white p-8 text-center">
+            <p className="font-display text-base font-bold text-[#171717]">
+              No live restaurants registered in the backend yet
+            </p>
+            <p className="mt-1 text-xs text-neutral-500">
+              Register a Restaurant Owner account or create a restaurant via the Restaurant Console to accept live orders.
+            </p>
+            <Link href="/register" className="mt-4 inline-block">
+              <Button size="sm">Register a Restaurant</Button>
+            </Link>
+          </div>
+        )}
+
         <div className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {isLoading
             ? Array.from({ length: 3 }).map((_, idx) => (
@@ -173,7 +222,13 @@ export default function HomePage() {
                   <Skeleton className="h-4 w-1/2" />
                 </div>
               ))
-            : restaurants.slice(0, 6).map((r, i) => (
+            : restaurants.length > 0
+            ? restaurants.slice(0, 6).map((r, i) => (
+                <RestaurantCard key={r.id} restaurant={r} index={i} />
+              ))
+            : source !== "unauthenticated"
+            ? null
+            : showcaseRestaurants.slice(0, 6).map((r, i) => (
                 <RestaurantCard key={r.id} restaurant={r} index={i} />
               ))}
         </div>

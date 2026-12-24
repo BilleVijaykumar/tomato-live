@@ -22,7 +22,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     if (val) headers.set(name, val);
   }
 
-  const isSse = request.headers.get("accept")?.includes("text/event-stream") || subPath.endsWith("/track");
+  const isSse =
+    request.headers.get("accept")?.includes("text/event-stream") || subPath.endsWith("/track");
 
   const init: RequestInit = {
     method: request.method,
@@ -49,6 +50,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       });
     }
 
+    if (upstream.status === 204) {
+      return new NextResponse(null, { status: 204 });
+    }
+
     const bodyText = await upstream.text();
     const resHeaders = new Headers();
     const contentType = upstream.headers.get("content-type");
@@ -60,7 +65,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       status: upstream.status,
       headers: resHeaders,
     });
-  } catch {
+  } catch (err) {
+    console.error(`[api/backend] ${request.method} ${targetUrl} failed:`, err);
     return NextResponse.json(
       { code: "BACKEND_UNAVAILABLE", message: "Unable to reach Tomato Live backend API." },
       { status: 503 }

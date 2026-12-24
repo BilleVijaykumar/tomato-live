@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,22 +14,38 @@ import {
   ShoppingBag,
   Star,
 } from "lucide-react";
+import { api } from "@/lib/api";
+import { enrichRestaurant } from "@/lib/catalog";
 import { useRestaurants } from "@/hooks/use-restaurants";
+import { useAuth } from "@/components/providers/auth-provider";
 import { useCart } from "@/components/providers/cart-provider";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, isUuid } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, Skeleton } from "@/components/ui/card";
 
 export default function RestaurantDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { restaurants, isLoading } = useRestaurants();
+  const { user } = useAuth();
+  const { restaurants, showcaseRestaurants, isLoading } = useRestaurants();
   const { cart, addItem, updateQuantity, subtotal, totalItems } = useCart();
   const [activeCategory, setActiveCategory] = useState("All");
 
-  const restaurant = useMemo(
-    () => restaurants.find((r) => r.id === id) ?? null,
-    [restaurants, id]
+  const cachedRestaurant = useMemo(
+    () =>
+      restaurants.find((r) => r.id === id) ??
+      showcaseRestaurants.find((r) => r.id === id) ??
+      null,
+    [restaurants, showcaseRestaurants, id]
   );
+
+  // Direct backend lookup fallback for real UUID deep links
+  const remoteQuery = useQuery({
+    queryKey: ["restaurant-detail", id, user?.userId],
+    enabled: Boolean(user && isUuid(id) && !cachedRestaurant),
+    queryFn: async () => enrichRestaurant(await api.restaurants.getById(id)),
+  });
+
+  const restaurant = cachedRestaurant ?? remoteQuery.data ?? null;
 
   const categories = useMemo(() => {
     if (!restaurant) return ["All"];
@@ -42,7 +59,7 @@ export default function RestaurantDetailPage() {
     return restaurant.menu.filter((m) => m.category === activeCategory);
   }, [restaurant, activeCategory]);
 
-  if (isLoading) {
+  if (isLoading || (remoteQuery.isLoading && !cachedRestaurant)) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 space-y-6">
         <Skeleton className="h-64 w-full rounded-3xl" />

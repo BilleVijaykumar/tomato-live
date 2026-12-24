@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   ArrowRight,
@@ -18,7 +18,12 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { rememberOrderId } from "@/lib/order-store";
-import { formatCurrency, generateIdempotencyKey } from "@/lib/utils";
+import {
+  formatCurrency,
+  generateIdempotencyKey,
+  isDemoId,
+  isUuid,
+} from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useCart } from "@/components/providers/cart-provider";
 import type { OrderResponse } from "@/lib/types";
@@ -28,7 +33,7 @@ import { Input } from "@/components/ui/input";
 
 export default function CartPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, logout, refresh } = useAuth();
   const {
     cart,
     location,
@@ -45,19 +50,49 @@ export default function CartPage() {
   const [placing, setPlacing] = useState(false);
   const [paying, setPaying] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<OrderResponse | null>(null);
-  const [idemKey] = useState(() => generateIdempotencyKey("checkout"));
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const isPreviewCart = isDemoId(cart.restaurantId) || !isUuid(cart.restaurantId);
+  const isWrongRole = Boolean(user && user.role !== "CUSTOMER" && user.role !== "ADMIN");
+
+  // Keep Idempotency-Key stable for double-click safety on identical payload,
+  // but regenerate automatically if cart contents, address, or total change.
+  const payloadSignature = useMemo(
+    () =>
+      JSON.stringify({
+        restaurantId: cart.restaurantId,
+        items: cart.items.map((i) => [i.id, i.quantity, i.price]),
+        total: grandTotal,
+        address: address.trim() || location.label,
+      }),
+    [cart.restaurantId, cart.items, grandTotal, address, location.label]
+  );
+
+  const idempotencyKey = useMemo(
+    () => generateIdempotencyKey("checkout"),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [payloadSignature]
+  );
 
   async function handlePlaceOrder() {
+    setSubmitError(null);
     if (!user) {
       toast.error("Please sign in as a CUSTOMER to place an order.");
       router.push("/login?next=/cart");
       return;
     }
+    if (isWrongRole && user) {
+      const msg = `You are currently signed in as ${user.role}. Only CUSTOMER or ADMIN accounts can place orders.`;
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
     if (!cart.restaurantId || cart.items.length === 0) return;
-    if (cart.restaurantIsShowcase) {
-      toast.error(
-        "This item is from a preview showcase kitchen. Sign in with a real backend restaurant (or create one via /restaurant) to submit live orders."
-      );
+    if (isPreviewCart) {
+      const msg =
+        "This cart contains items from a demo preview kitchen. Clear it and select a live backend restaurant to place a real order.";
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -76,14 +111,20 @@ export default function CartPage() {
           delivery_lng: location.lng + 0.008,
           delivery_address: address.trim() || location.label,
         },
-        idemKey
+        idempotencyKey
       );
       rememberOrderId(order.id);
       setCreatedOrder(order);
       clearCart();
-      toast.success("Order placed! Complete mock payment to unlock restaurant acceptance.");
+      toast.success("Order placed! Complete payment to unlock restaurant acceptance.");
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Failed to place order.");
+      const apiErr = err instanceof ApiError ? err : null;
+      if (apiErr?.status === 401 || apiErr?.status === 403) {
+        await refresh();
+      }
+      const msg = apiErr ? apiErr.message : "Failed to place order.";
+      setSubmitError(msg);
+      toast.error(msg);
     } finally {
       setPlacing(false);
     }
@@ -121,9 +162,20 @@ export default function CartPage() {
             Order Placed Successfully
           </h1>
           <p className="mt-2 text-sm text-neutral-500">
-            Order ID: <code className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs">{createdOrder.id}</code>
+            Order ID:{" "}
+            <code className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs">
+              {createdOrder.id}
+            </code>
           </p>
-          <p className="mt-1 text-lg font-extrabold text-[#171717]">
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs">
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 font-semibold text-amber-800">
+              Status: {createdOrder.status}
+            </span>
+            <span className="rounded-full border border-neutral-200 bg-neutral-100 px-3 py-1 font-semibold text-neutral-700">
+              Payment: {createdOrder.payment_status}
+            </span>
+          </div>
+          <p className="mt-2 text-lg font-extrabold text-[#171717]">
             Total: {formatCurrency(createdOrder.total)}
           </p>
 
@@ -185,10 +237,49 @@ export default function CartPage() {
         Ordering from <span className="font-bold text-[#171717]">{cart.restaurantName}</span>
       </p>
 
-      {cart.restaurantIsShowcase && (
-        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          <strong>Preview kitchen selected:</strong> Sign in to fetch live restaurants from{" "}
-          <code>GET /api/restaurants</code> before submitting a real order.
+      {isWrongRole && user && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <span>
+            <strong>Signed in as {user.role}:</strong> Your current browser session is{" "}
+            <code>{user.email}</code> ({user.role}). Only <strong>CUSTOMER</strong> or{" "}
+            <strong>ADMIN</strong> accounts can place orders.
+          </span>
+          <Button
+            size="sm"
+            variant="dark"
+            onClick={async () => {
+              await logout();
+              router.push("/login?next=/cart");
+            }}
+          >
+            Switch Account
+          </Button>
+        </div>
+      )}
+
+      {isPreviewCart && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          <span>
+            <strong>Demo preview kitchen in cart:</strong> These items came from a preview showcase
+            restaurant. Clear this cart and pick a real backend kitchen to submit a live order.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              clearCart();
+              setSubmitError(null);
+              router.push("/restaurants");
+            }}
+          >
+            Clear & Browse Live Restaurants
+          </Button>
+        </div>
+      )}
+
+      {submitError && !isPreviewCart && (
+        <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+          <strong>Order failed:</strong> {submitError}
         </div>
       )}
 

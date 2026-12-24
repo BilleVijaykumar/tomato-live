@@ -6,6 +6,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string | undefined | null): boolean {
+  return typeof value === "string" && UUID_REGEX.test(value.trim());
+}
+
+export function isDemoId(value: string | undefined | null): boolean {
+  return typeof value === "string" && value.startsWith("demo-");
+}
+
 export function formatCurrency(amount: number | string | undefined | null): string {
   const num = Number(amount ?? 0);
   if (Number.isNaN(num)) return "₹0.00";

@@ -17,8 +17,14 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { getTrackedOrderIds, rememberOrderId } from "@/lib/order-store";
-import type { OrderResponse, OrderStatus } from "@/lib/types";
-import { formatCurrency, formatShortId, formatTimeAgo, ORDER_STATUS_META } from "@/lib/utils";
+import type { OrderResponse, OrderStatus, RestaurantResponse } from "@/lib/types";
+import {
+  formatCurrency,
+  formatShortId,
+  formatTimeAgo,
+  isUuid,
+  ORDER_STATUS_META,
+} from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Badge, Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -30,24 +36,36 @@ export default function RestaurantDashboardPage() {
   const [orderLookupId, setOrderLookupId] = useState("");
   const [trackedIds, setTrackedIds] = useState<string[]>([]);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     setTrackedIds(getTrackedOrderIds());
   }, []);
 
+  const restaurantProfileQuery = useQuery<RestaurantResponse>({
+    queryKey: ["my-restaurant", user?.actorId],
+    enabled: Boolean(user && user.role === "RESTAURANT" && isUuid(user.actorId)),
+    queryFn: () => api.restaurants.getById(user!.actorId),
+  });
+
   const ordersQuery = useQuery<OrderResponse[]>({
     queryKey: ["restaurant-orders", trackedIds.join(","), user?.userId],
-    enabled: Boolean(user && trackedIds.length > 0),
+    enabled: Boolean(user && (user.role === "RESTAURANT" || user.role === "ADMIN") && trackedIds.length > 0),
     queryFn: async () => {
       const results = await Promise.allSettled(trackedIds.map((id) => api.orders.getById(id)));
       return results
         .filter((r): r is PromiseFulfilledResult<OrderResponse> => r.status === "fulfilled")
         .map((r) => r.value);
     },
-    refetchInterval: 8000,
+    refetchInterval: 5000,
   });
 
-  const orders = ordersQuery.data ?? [];
+  const allLoadedOrders = ordersQuery.data ?? [];
+  const orders = useMemo(() => {
+    if (!user) return [];
+    if (user.role === "ADMIN") return allLoadedOrders;
+    return allLoadedOrders.filter((o) => o.restaurant_id === user.actorId);
+  }, [allLoadedOrders, user]);
 
   const stats = useMemo(() => {
     const incoming = orders.filter((o) => o.status === "PLACED").length;
@@ -61,27 +79,42 @@ export default function RestaurantDashboardPage() {
 
   async function handleAddOrder(e: React.FormEvent) {
     e.preventDefault();
+    setActionError(null);
     const id = orderLookupId.trim();
     if (!id) return;
     try {
-      await api.orders.getById(id);
-      rememberOrderId(id);
+      const fetched = await api.orders.getById(id);
+      rememberOrderId(fetched.id);
       setTrackedIds(getTrackedOrderIds());
       setOrderLookupId("");
-      toast.success("Order loaded from backend.");
+      if (user?.role === "RESTAURANT" && fetched.restaurant_id !== user.actorId) {
+        toast.warning("This order belongs to a different restaurant ID.");
+      } else {
+        toast.success(`Loaded order ${formatShortId(fetched.id)} (${fetched.status}).`);
+      }
+      await queryClient.invalidateQueries({ queryKey: ["restaurant-orders"] });
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Could not load order.");
+      const msg = err instanceof ApiError ? err.message : "Could not load order.";
+      setActionError(msg);
+      toast.error(msg);
     }
   }
 
   async function transition(orderId: string, status: OrderStatus) {
     setBusyOrderId(orderId);
+    setActionError(null);
     try {
       await api.orders.updateStatus(orderId, status);
       toast.success(`Order moved to ${status}`);
       await queryClient.invalidateQueries({ queryKey: ["restaurant-orders"] });
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Transition failed.");
+      const apiErr = err instanceof ApiError ? err : null;
+      const msg =
+        apiErr?.code === "PAYMENT_REQUIRED"
+          ? "Payment has not succeeded yet. The backend requires a verified payment.succeeded webhook before accepting this order."
+          : apiErr?.message ?? "Transition failed.";
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setBusyOrderId(null);
     }
@@ -107,6 +140,8 @@ export default function RestaurantDashboardPage() {
     );
   }
 
+  const profile = restaurantProfileQuery.data;
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -115,15 +150,14 @@ export default function RestaurantDashboardPage() {
             Kitchen Operations
           </span>
           <h1 className="mt-1 font-display text-3xl font-extrabold text-[#171717]">
-            Restaurant Dashboard
+            {profile?.name || "Restaurant Dashboard"}
           </h1>
-          <p className="mt-1 text-xs font-mono text-neutral-500">Actor ID: {user.actorId}</p>
+          <p className="mt-1 text-xs font-mono text-neutral-500">
+            Restaurant ID: {user.actorId}
+            {profile ? ` • Avg prep: ${profile.avgPrepMinutes} min • ${profile.open ? "Open" : "Closed"}` : ""}
+          </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void ordersQuery.refetch()}
-        >
+        <Button variant="outline" size="sm" onClick={() => void ordersQuery.refetch()}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </Button>
       </div>
@@ -157,6 +191,12 @@ export default function RestaurantDashboardPage() {
         </Card>
       </div>
 
+      {actionError && (
+        <div className="mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+          {actionError}
+        </div>
+      )}
+
       {/* Order Loader */}
       <Card className="mt-6 p-5">
         <form onSubmit={handleAddOrder} className="flex flex-col gap-3 sm:flex-row">
@@ -172,8 +212,9 @@ export default function RestaurantDashboardPage() {
           <Button type="submit">Load Order</Button>
         </form>
         <p className="mt-2.5 text-[11px] text-neutral-400">
-          Backend note: <code>GET /api/orders</code> list endpoint is not implemented yet, so this
-          console refreshes live status for orders created or loaded in this browser.
+          Backend note: <code>GET /api/orders</code> (list-by-restaurant) is not exposed yet, so
+          this console automatically tracks orders belonging to your restaurant ID created or loaded
+          in this browser.
         </p>
       </Card>
 
@@ -182,9 +223,12 @@ export default function RestaurantDashboardPage() {
         {orders.length === 0 ? (
           <Card className="p-12 text-center">
             <ChefHat className="mx-auto h-10 w-10 text-neutral-300" />
-            <p className="mt-3 text-sm font-semibold text-neutral-700">No orders loaded yet</p>
+            <p className="mt-3 text-sm font-semibold text-neutral-700">
+              No orders loaded for this restaurant yet
+            </p>
             <p className="mt-1 text-xs text-neutral-500">
-              Paste an order UUID above or place an order as a customer.
+              Paste an order UUID above or place an order targeting restaurant ID{" "}
+              <code className="rounded bg-neutral-100 px-1">{user.actorId}</code>.
             </p>
           </Card>
         ) : (
@@ -218,6 +262,11 @@ export default function RestaurantDashboardPage() {
                     {order.items?.length > 0 &&
                       ` • ${order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}`}
                   </p>
+                  {order.assigned_rider_id && (
+                    <p className="font-mono text-[11px] text-neutral-500">
+                      Assigned Rider: {order.assigned_rider_id}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

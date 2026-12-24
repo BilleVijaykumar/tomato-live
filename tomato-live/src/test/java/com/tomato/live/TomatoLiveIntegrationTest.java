@@ -15,6 +15,7 @@ import com.tomato.live.payment.HmacSignatureVerifier;
 import com.tomato.live.rider.Rider;
 import com.tomato.live.rider.RiderRepository;
 import com.tomato.live.security.AuthenticatedUser;
+import com.tomato.live.security.JwtService;
 import com.tomato.live.user.Role;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,6 +65,7 @@ class TomatoLiveIntegrationTest {
     @Autowired private DispatchService dispatchService;
     @Autowired private OfferTimeoutScheduler offerTimeoutScheduler;
     @Autowired private OfflineRiderCleanupJob offlineCleanupJob;
+    @Autowired private JwtService jwtService;
 
     @BeforeEach
     void resetLocationStore() {
@@ -540,6 +542,79 @@ class TomatoLiveIntegrationTest {
                 .andExpect(jsonPath("$.order_found").value(true))
                 .andExpect(jsonPath("$.status").value("PLACED"))
                 .andExpect(jsonPath("$.delay_reason").value("PAYMENT_PENDING"));
+    }
+
+    @Test
+    void orderPlacementAuthorizationMatrixEnforcesRolesAndCustomerOwnership() throws Exception {
+        JsonNode actors = createActors(1, 1, 2, 2);
+        String restId = actors.path("restaurants").get(0).path("id").asText();
+        String restToken = actors.path("restaurants").get(0).path("token").asText();
+        String riderToken = actors.path("riders").get(0).path("token").asText();
+        String cust1Id = actors.path("customers").get(0).path("id").asText();
+        String cust1Token = actors.path("customers").get(0).path("token").asText();
+        String cust2Id = actors.path("customers").get(1).path("id").asText();
+
+        // 1. Customer can place their own order
+        String custOrderId = createOrder(cust1Token, restId, new BigDecimal("180.00"));
+        Order custOrder = orderRepository.findById(UUID.fromString(custOrderId)).orElseThrow();
+        assertThat(custOrder.getCustomerId()).isEqualTo(UUID.fromString(cust1Id));
+
+        // 2. Customer cannot spoof another customer's ID (always bound to JWT subject)
+        MvcResult spoofResult = mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + cust1Token)
+                        .header("Idempotency-Key", "idem-spoof-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"restaurant_id":"%s","customer_id":"%s","total":180.00,"delivery_lat":12.98,"delivery_lng":77.60}
+                                """.formatted(restId, cust2Id)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String spoofOrderId = objectMapper.readTree(spoofResult.getResponse().getContentAsString()).path("id").asText();
+        Order spoofOrder = orderRepository.findById(UUID.fromString(spoofOrderId)).orElseThrow();
+        assertThat(spoofOrder.getCustomerId()).isEqualTo(UUID.fromString(cust1Id));
+        assertThat(spoofOrder.getCustomerId()).isNotEqualTo(UUID.fromString(cust2Id));
+
+        // 3. Restaurant account cannot place customer orders
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + restToken)
+                        .header("Idempotency-Key", "idem-rest-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"restaurant_id":"%s","total":180.00,"delivery_lat":12.98,"delivery_lng":77.60}
+                                """.formatted(restId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // 4. Rider account cannot place customer orders
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + riderToken)
+                        .header("Idempotency-Key", "idem-rider-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"restaurant_id":"%s","total":180.00,"delivery_lat":12.98,"delivery_lng":77.60}
+                                """.formatted(restId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // 5. Admin permissions continue to work
+        UUID adminId = UUID.randomUUID();
+        String adminToken = jwtService.generateToken(adminId, "admin@tomato.test", Role.ADMIN, adminId);
+        String adminOrderId = createOrder(adminToken, restId, new BigDecimal("250.00"));
+        mockMvc.perform(get("/api/orders/" + adminOrderId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(adminOrderId));
+
+        // 6. Invalid or missing JWT is rejected with 401
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer invalid.jwt.token")
+                        .header("Idempotency-Key", "idem-bad-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"restaurant_id":"%s","total":180.00,"delivery_lat":12.98,"delivery_lng":77.60}
+                                """.formatted(restId)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
 
     @Test

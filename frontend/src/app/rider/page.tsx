@@ -8,18 +8,28 @@ import {
   Bike,
   Check,
   Clock,
+  ExternalLink,
   Loader2,
   MapPin,
   Navigation,
   Power,
   RefreshCw,
+  Search,
   X,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { formatShortId } from "@/lib/utils";
+import {
+  addRiderActiveOrderId,
+  getRiderActiveOrderIds,
+  rememberOrderId,
+  removeRiderActiveOrderId,
+} from "@/lib/order-store";
+import type { OrderResponse } from "@/lib/types";
+import { formatCurrency, formatShortId, ORDER_STATUS_META } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
 import { Badge, Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 export default function RiderDashboardPage() {
   const { user, loading } = useAuth();
@@ -30,8 +40,15 @@ export default function RiderDashboardPage() {
   const [lastCoords, setLastCoords] = useState<{ lat: number; lng: number; at: string } | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [activeOrderIds, setActiveOrderIds] = useState<string[]>([]);
+  const [orderLookupId, setOrderLookupId] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (riderId) {
+      setActiveOrderIds(getRiderActiveOrderIds(riderId));
+    }
+  }, [riderId]);
 
   const riderQuery = useQuery({
     queryKey: ["rider-profile", riderId],
@@ -45,6 +62,20 @@ export default function RiderDashboardPage() {
     enabled: Boolean(user && (user.role === "RIDER" || user.role === "ADMIN") && riderId),
     queryFn: () => api.riders.getOffers(riderId),
     refetchInterval: 3000,
+  });
+
+  const activeOrdersQuery = useQuery<OrderResponse[]>({
+    queryKey: ["rider-active-orders", riderId, activeOrderIds.join(",")],
+    enabled: Boolean(user && riderId && activeOrderIds.length > 0),
+    queryFn: async () => {
+      const results = await Promise.allSettled(
+        activeOrderIds.map((id) => api.orders.getById(id))
+      );
+      return results
+        .filter((r): r is PromiseFulfilledResult<OrderResponse> => r.status === "fulfilled")
+        .map((r) => r.value);
+    },
+    refetchInterval: 5000,
   });
 
   // Real browser Geolocation API pings every 5 seconds when online (zero fake prod coordinates!)
@@ -114,11 +145,13 @@ export default function RiderDashboardPage() {
     setBusyId(offerId);
     try {
       await api.riders.acceptOffer(riderId, offerId);
-      setActiveOrderIds((prev) => (prev.includes(orderId) ? prev : [orderId, ...prev]));
+      rememberOrderId(orderId);
+      setActiveOrderIds(addRiderActiveOrderId(riderId, orderId));
       toast.success("Offer accepted! Head to restaurant for pickup.");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["rider-offers", riderId] }),
         queryClient.invalidateQueries({ queryKey: ["rider-profile", riderId] }),
+        queryClient.invalidateQueries({ queryKey: ["rider-active-orders", riderId] }),
       ]);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Could not accept offer.");
@@ -141,15 +174,34 @@ export default function RiderDashboardPage() {
     }
   }
 
+  async function handleLoadOrder(e: React.FormEvent) {
+    e.preventDefault();
+    const id = orderLookupId.trim();
+    if (!id) return;
+    try {
+      const order = await api.orders.getById(id);
+      rememberOrderId(order.id);
+      setActiveOrderIds(addRiderActiveOrderId(riderId, order.id));
+      setOrderLookupId("");
+      toast.success(`Loaded assigned order ${formatShortId(order.id)}.`);
+      await queryClient.invalidateQueries({ queryKey: ["rider-active-orders", riderId] });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not load order.");
+    }
+  }
+
   async function updateDelivery(orderId: string, status: "PICKED_UP" | "DELIVERED") {
     setBusyId(orderId);
     try {
       await api.orders.updateStatus(orderId, status);
       toast.success(`Order marked ${status}`);
       if (status === "DELIVERED") {
-        setActiveOrderIds((prev) => prev.filter((id) => id !== orderId));
+        setActiveOrderIds(removeRiderActiveOrderId(riderId, orderId));
       }
-      await queryClient.invalidateQueries({ queryKey: ["rider-profile", riderId] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rider-profile", riderId] }),
+        queryClient.invalidateQueries({ queryKey: ["rider-active-orders", riderId] }),
+      ]);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Status update failed.");
     } finally {
@@ -177,6 +229,7 @@ export default function RiderDashboardPage() {
 
   const rider = riderQuery.data;
   const offers = offersQuery.data?.offers ?? [];
+  const activeOrders = activeOrdersQuery.data ?? [];
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -319,41 +372,93 @@ export default function RiderDashboardPage() {
       </section>
 
       {/* Active Deliveries */}
-      {activeOrderIds.length > 0 && (
-        <section className="mt-10">
-          <h2 className="font-display text-xl font-bold text-[#171717]">Active Deliveries</h2>
+      <section className="mt-10">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-xl font-bold text-[#171717]">
+            Active Deliveries ({activeOrders.length})
+          </h2>
+          <form onSubmit={handleLoadOrder} className="flex gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+              <Input
+                value={orderLookupId}
+                onChange={(e) => setOrderLookupId(e.target.value)}
+                placeholder="Load assigned Order UUID..."
+                className="h-9 w-64 pl-8 font-mono text-xs"
+              />
+            </div>
+            <Button type="submit" size="sm" variant="outline">
+              Load
+            </Button>
+          </form>
+        </div>
+
+        {activeOrders.length === 0 ? (
+          <Card className="mt-4 p-8 text-center text-xs text-neutral-500">
+            No active assigned orders loaded. Accept a delivery offer above or paste an assigned
+            Order UUID.
+          </Card>
+        ) : (
           <div className="mt-4 space-y-3">
-            {activeOrderIds.map((oid) => (
-              <Card key={oid} className="flex flex-wrap items-center justify-between gap-4 p-5">
-                <div>
-                  <p className="font-mono text-sm font-bold text-[#171717]">{oid}</p>
-                  <Link href={`/orders/${oid}`} className="text-xs font-semibold text-[#f04438] hover:underline">
-                    Open live tracking map →
-                  </Link>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="dark"
-                    disabled={busyId === oid}
-                    onClick={() => void updateDelivery(oid, "PICKED_UP")}
-                  >
-                    Mark Picked Up
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="fresh"
-                    disabled={busyId === oid}
-                    onClick={() => void updateDelivery(oid, "DELIVERED")}
-                  >
-                    Mark Delivered
-                  </Button>
-                </div>
-              </Card>
-            ))}
+            {activeOrders.map((order) => {
+              const meta = ORDER_STATUS_META[order.status];
+              return (
+                <Card
+                  key={order.id}
+                  className="flex flex-col justify-between gap-4 p-5 md:flex-row md:items-center"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-bold text-[#171717]">
+                        {formatShortId(order.id)}
+                      </span>
+                      <Badge className={meta.badgeClass}>{meta.label}</Badge>
+                    </div>
+                    <p className="text-xs text-neutral-600">
+                      Total: <strong>{formatCurrency(order.total)}</strong> •{" "}
+                      {order.delivery_address ||
+                        `${order.delivery_lat.toFixed(4)}, ${order.delivery_lng.toFixed(4)}`}
+                    </p>
+                    {order.items?.length > 0 && (
+                      <p className="text-[11px] text-neutral-500">
+                        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+                      </p>
+                    )}
+                    <Link
+                      href={`/orders/${order.id}`}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#f04438] hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3" /> Open live tracking map
+                    </Link>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {order.status === "READY" && (
+                      <Button
+                        size="sm"
+                        variant="dark"
+                        disabled={busyId === order.id}
+                        onClick={() => void updateDelivery(order.id, "PICKED_UP")}
+                      >
+                        Mark Picked Up
+                      </Button>
+                    )}
+                    {order.status === "PICKED_UP" && (
+                      <Button
+                        size="sm"
+                        variant="fresh"
+                        disabled={busyId === order.id}
+                        onClick={() => void updateDelivery(order.id, "DELIVERED")}
+                      >
+                        Mark Delivered
+                      </Button>
+                    )}
+                  </div>
+                </Card>
+              );
+            })}
           </div>
-        </section>
-      )}
+        )}
+      </section>
     </div>
   );
 }
