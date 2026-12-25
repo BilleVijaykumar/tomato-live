@@ -4,10 +4,11 @@ import com.tomato.live.order.Order;
 import com.tomato.live.order.OrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.Instant;
 import java.util.List;
@@ -59,12 +60,12 @@ public class OfferTimeoutScheduler {
         return expired.stream().map(DeliveryOffer::getOrderId).distinct().toList();
     }
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onOfferRejected(DispatchService.OfferRejectedEvent event) {
         dispatchProducer.enqueueDispatch(event.orderId(), "OFFER_REJECTED");
     }
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onOfferExpiredOnAccept(DispatchService.OfferExpiredRedispatchEvent event) {
         dispatchProducer.enqueueDispatch(event.orderId(), "OFFER_EXPIRED_ON_ACCEPT");
     }

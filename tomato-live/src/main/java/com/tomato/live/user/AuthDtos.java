@@ -48,6 +48,7 @@ public final class AuthDtos {
     public record UserProfileResponse(
             UUID userId,
             UUID actorId,
+            String name,
             String email,
             Role role
     ) {

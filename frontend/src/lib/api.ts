@@ -29,23 +29,71 @@ export class ApiError extends Error {
   }
 }
 
-function toFriendlyMessage(status: number, code?: string, serverMessage?: string): string {
-  if (status === 0 || code === "NETWORK_ERROR" || code === "BACKEND_UNAVAILABLE" || status === 503) {
+function toFriendlyMessage(
+  status: number,
+  code?: string,
+  serverMessage?: string,
+  details?: Record<string, string>,
+  path?: string
+): string {
+  if (
+    status === 0 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    code === "NETWORK_ERROR" ||
+    code === "BACKEND_UNAVAILABLE"
+  ) {
     return "We are unable to connect right now. Please try again shortly.";
   }
   if (status >= 500) {
-    return "Something went wrong. Please try again.";
+    return "Something went wrong on our end. Please try again shortly.";
   }
   if (status === 429 || code === "RATE_LIMIT_EXCEEDED") {
     return "Too many requests right now. Please wait a moment and try again.";
   }
   if (status === 401) {
-    if (code === "INVALID_CREDENTIALS") return "Invalid email or password.";
-    return "Please sign in to continue.";
+    if (code === "INVALID_CREDENTIALS" || path === "/api/auth/login") {
+      return "Invalid email or password.";
+    }
+    if (code === "TOKEN_EXPIRED" || code === "SESSION_EXPIRED") {
+      return "Your session has expired. Please sign in again.";
+    }
+    return "Your session has expired or you are signed out. Please sign in again.";
   }
-  if (code === "EMAIL_ALREADY_EXISTS") return "An account with this email already exists.";
+  if (code === "EMAIL_ALREADY_EXISTS") return "This email is already registered. Please sign in instead.";
+  if (code === "ACCOUNT_NOT_FOUND") return "No account was found for that email address.";
+  if (code === "ROLE_MISMATCH") return "This account does not have access to the selected role.";
+  if (code === "ADMIN_REGISTRATION_FORBIDDEN") {
+    return "That account type is not available for public registration.";
+  }
+  if (code === "VALIDATION_ERROR" && details && Object.keys(details).length > 0) {
+    const first = Object.values(details).find((v) => typeof v === "string" && v.trim().length > 0);
+    if (first) return first;
+  }
   if (code === "PAYMENT_REQUIRED") {
     return "Payment must be completed before the restaurant can accept this order.";
+  }
+  if (code === "RESTAURANT_CLOSED") {
+    return "This restaurant is currently closed and not accepting orders.";
+  }
+  if (code === "RESTAURANT_NOT_FOUND") {
+    return "The selected restaurant is no longer available.";
+  }
+  if (code === "TOTAL_MISMATCH") {
+    return "Your cart total changed. Please review your order and try again.";
+  }
+  if (code === "INVALID_ORDER") {
+    return "Please check your order items and quantities and try again.";
+  }
+  if (code === "INVALID_COORDINATES") {
+    return "Please select a valid delivery location.";
+  }
+  if (code === "MISSING_IDEMPOTENCY_KEY" || code === "INVALID_IDEMPOTENCY_KEY") {
+    return "Could not submit your order safely. Please refresh and try again.";
+  }
+  if (code === "IDEMPOTENCY_KEY_CONFLICT") {
+    return "Your cart changed since the last attempt. Please review and place your order again.";
   }
   if (code === "OFFER_EXPIRED") return "This delivery offer has expired.";
   if (code === "ORDER_ALREADY_ASSIGNED") return "This order has already been accepted by another rider.";
@@ -56,7 +104,7 @@ function toFriendlyMessage(status: number, code?: string, serverMessage?: string
   }
   if (status === 403) return "You do not have permission to perform this action.";
   if (status === 404) return "We couldn't find what you were looking for.";
-  return "Something went wrong. Please try again.";
+  return "Unable to complete your request. Please try again.";
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -92,7 +140,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(
       response.status,
       err.code ?? "API_ERROR",
-      toFriendlyMessage(response.status, err.code, err.message),
+      toFriendlyMessage(response.status, err.code, err.message, err.details, path),
       err.details
     );
   }
@@ -139,6 +187,7 @@ export const api = {
 
   // Orders
   orders: {
+    list: () => request<OrderResponse[]>("/api/backend/orders"),
     create: (payload: CreateOrderRequest, idempotencyKey: string) =>
       request<OrderResponse>("/api/backend/orders", {
         method: "POST",

@@ -30,6 +30,24 @@ public class PostgresConstraintsInitializer implements ApplicationRunner {
             return;
         }
 
+        // Safe, idempotent schema repair for pre-existing non-empty orders tables:
+        // Hibernate ddl-auto=update fails to add NOT NULL columns without a SQL DEFAULT.
+        executeSafely("""
+                ALTER TABLE orders
+                ADD COLUMN IF NOT EXISTS dispatch_failure_reason VARCHAR(120)
+                """);
+
+        executeSafely("""
+                ALTER TABLE orders
+                ADD COLUMN IF NOT EXISTS dispatch_attempts INTEGER NOT NULL DEFAULT 0
+                """);
+
+        executeSafely("""
+                UPDATE orders
+                SET dispatch_attempts = 0
+                WHERE dispatch_attempts IS NULL
+                """);
+
         executeSafely("""
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_delivery_offers_order_accepted
                 ON delivery_offers (order_id)

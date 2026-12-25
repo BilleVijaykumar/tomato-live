@@ -28,6 +28,7 @@ function LoginForm() {
   const nextPath = searchParams.get("next");
   const { user, loading, login } = useAuth();
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && user && !submitting) {
@@ -43,12 +44,18 @@ function LoginForm() {
 
   async function onSubmit(values: FormValues) {
     setSubmitting(true);
+    setFormError(null);
     try {
-      const user = await login(values.email, values.password);
-      toast.success(`Welcome back, ${user.name || user.email}!`);
-      router.replace(resolveSafeNextPath(nextPath, user.role));
+      const signedInUser = await login(values.email.trim(), values.password);
+      toast.success(`Welcome back, ${signedInUser.name || signedInUser.email}!`);
+      router.replace(resolveSafeNextPath(nextPath, signedInUser.role));
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Invalid email or password.");
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : "Unable to sign in right now. Please try again.";
+      setFormError(message);
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
@@ -70,6 +77,14 @@ function LoginForm() {
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+            >
+              {formError}
+            </div>
+          )}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-neutral-700">Email</label>
             <Input type="email" placeholder="you@example.com" {...register("email")} />

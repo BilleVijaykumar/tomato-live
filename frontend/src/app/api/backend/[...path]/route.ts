@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { AUTH_COOKIE_NAME, getBackendBaseUrl } from "@/lib/server-env";
+import {
+  AUTH_COOKIE_NAME,
+  BFF_PROXY_HEADER,
+  UPSTREAM_TIMEOUT_MS,
+  getBackendBaseUrl,
+  isSelfProxyLoop,
+  isUpstreamSameOrigin,
+} from "@/lib/server-env";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -8,13 +15,28 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const { path } = await context.params;
   const subPath = path.join("/");
   const search = request.nextUrl.search;
-  const targetUrl = `${getBackendBaseUrl()}/api/${subPath}${search}`;
+  const backendBaseUrl = getBackendBaseUrl();
+  const targetUrl = `${backendBaseUrl}/api/${subPath}${search}`;
+
+  if (isSelfProxyLoop(request) || isUpstreamSameOrigin(request, backendBaseUrl)) {
+    console.error(
+      `[api/backend] Misconfiguration: upstream backend (${backendBaseUrl}) points to the frontend origin itself. Set API_BASE_URL=http://127.0.0.1:8080 in server env.`
+    );
+    return NextResponse.json(
+      {
+        code: "BACKEND_UNAVAILABLE",
+        message: "We are unable to connect right now. Please try again shortly.",
+      },
+      { status: 503 }
+    );
+  }
 
   const headers = new Headers();
   const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
+  headers.set(BFF_PROXY_HEADER, "1");
 
   const forwardHeaders = ["content-type", "idempotency-key", "accept"];
   for (const name of forwardHeaders) {
@@ -29,6 +51,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     method: request.method,
     headers,
     cache: "no-store",
+    ...(isSse ? {} : { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) }),
   };
 
   if (request.method !== "GET" && request.method !== "HEAD") {

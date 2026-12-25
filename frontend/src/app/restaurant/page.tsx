@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -15,7 +15,7 @@ import {
   Search,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { getTrackedOrderIds, rememberOrderId } from "@/lib/order-store";
+import { rememberOrderId } from "@/lib/order-store";
 import type { OrderResponse, OrderStatus, RestaurantResponse } from "@/lib/types";
 import {
   formatCurrency,
@@ -34,13 +34,8 @@ function RestaurantDashboardContent() {
   const { user, loading } = useAuth();
   const queryClient = useQueryClient();
   const [orderLookupId, setOrderLookupId] = useState("");
-  const [trackedIds, setTrackedIds] = useState<string[]>([]);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setTrackedIds(getTrackedOrderIds());
-  }, []);
 
   const restaurantProfileQuery = useQuery<RestaurantResponse>({
     queryKey: ["my-restaurant", user?.actorId],
@@ -49,14 +44,9 @@ function RestaurantDashboardContent() {
   });
 
   const ordersQuery = useQuery<OrderResponse[]>({
-    queryKey: ["restaurant-orders", trackedIds.join(","), user?.userId],
-    enabled: Boolean(user && user.role === "RESTAURANT" && trackedIds.length > 0),
-    queryFn: async () => {
-      const results = await Promise.allSettled(trackedIds.map((id) => api.orders.getById(id)));
-      return results
-        .filter((r): r is PromiseFulfilledResult<OrderResponse> => r.status === "fulfilled")
-        .map((r) => r.value);
-    },
+    queryKey: ["restaurant-orders", user?.userId],
+    enabled: Boolean(user && user.role === "RESTAURANT"),
+    queryFn: () => api.orders.list(),
     refetchInterval: 5000,
   });
 
@@ -84,7 +74,6 @@ function RestaurantDashboardContent() {
     try {
       const fetched = await api.orders.getById(id);
       rememberOrderId(fetched.id);
-      setTrackedIds(getTrackedOrderIds());
       setOrderLookupId("");
       if (user?.role === "RESTAURANT" && fetched.restaurant_id !== user.actorId) {
         toast.warning("This order belongs to a different restaurant ID.");

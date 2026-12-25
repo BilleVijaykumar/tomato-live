@@ -37,6 +37,7 @@ export default function RegisterPage() {
   const router = useRouter();
   const { user, loading, register: registerAccount } = useAuth();
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && user && !submitting) {
@@ -59,19 +60,25 @@ export default function RegisterPage() {
 
   async function onSubmit(values: FormValues) {
     setSubmitting(true);
+    setFormError(null);
     try {
-      const user = await registerAccount({
-        name: values.name,
-        email: values.email,
+      const createdUser = await registerAccount({
+        name: values.name.trim(),
+        email: values.email.trim(),
         password: values.password,
         role: values.role,
-        restaurantName: values.role === "RESTAURANT" ? values.restaurantName : undefined,
+        restaurantName: values.role === "RESTAURANT" ? values.restaurantName?.trim() : undefined,
         capacity: values.role === "RIDER" ? values.capacity : undefined,
       });
       toast.success("Account created successfully!");
-      router.replace(homeRouteForRole(user.role));
+      router.replace(homeRouteForRole(createdUser.role));
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Registration failed.");
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : "Unable to create your account right now. Please try again.";
+      setFormError(message);
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
@@ -93,6 +100,14 @@ export default function RegisterPage() {
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+            >
+              {formError}
+            </div>
+          )}
           {/* Role Picker */}
           <div className="grid grid-cols-3 gap-2">
             {ROLES.map((r) => {

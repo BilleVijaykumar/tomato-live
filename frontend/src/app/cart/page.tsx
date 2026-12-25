@@ -89,6 +89,18 @@ function CartContent() {
       return;
     }
     if (!cart.restaurantId || cart.items.length === 0) return;
+    if (!address.trim()) {
+      const msg = "Please enter a delivery address before placing your order.";
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (cart.items.some((i) => !Number.isFinite(i.quantity) || i.quantity < 1 || !Number.isFinite(i.price) || i.price <= 0)) {
+      const msg = "One or more items in your cart have an invalid quantity or price.";
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
     if (isPreviewCart) {
       const msg =
         "Please sign in and choose an available restaurant to place your order.";
@@ -110,7 +122,7 @@ function CartContent() {
           total: grandTotal,
           delivery_lat: location.lat + 0.008,
           delivery_lng: location.lng + 0.008,
-          delivery_address: address.trim() || location.label,
+          delivery_address: address.trim(),
         },
         idempotencyKey
       );

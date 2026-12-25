@@ -1,8 +1,15 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendBaseUrl } from "@/lib/server-env";
+import {
+  BFF_PROXY_HEADER,
+  UPSTREAM_TIMEOUT_MS,
+  getBackendBaseUrl,
+  isSelfProxyLoop,
+  isUpstreamSameOrigin,
+} from "@/lib/server-env";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 /**
  * DEV / DEMO ONLY mock payment confirmation relay.
@@ -51,15 +58,28 @@ export async function POST(request: NextRequest) {
   const digest = crypto.createHmac("sha256", secret).update(`${timestamp}.${rawPayload}`).digest("hex");
   const signatureHeader = `t=${timestamp},v1=${digest}`;
 
+  const backendBaseUrl = getBackendBaseUrl();
+  if (isSelfProxyLoop(request) || isUpstreamSameOrigin(request, backendBaseUrl)) {
+    console.error(
+      `[dev/confirm-payment] Misconfiguration: upstream backend (${backendBaseUrl}) points to the frontend origin itself.`
+    );
+    return NextResponse.json(
+      { code: "BACKEND_UNAVAILABLE", message: "We are unable to connect right now. Please try again shortly." },
+      { status: 503 }
+    );
+  }
+
   try {
-    const upstream = await fetch(`${getBackendBaseUrl()}/api/payments/webhook`, {
+    const upstream = await fetch(`${backendBaseUrl}/api/payments/webhook`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Signature": signatureHeader,
+        [BFF_PROXY_HEADER]: "1",
       },
       body: rawPayload,
       cache: "no-store",
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
 
     const data = await upstream.json().catch(() => ({}));

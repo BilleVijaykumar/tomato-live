@@ -42,6 +42,13 @@ public class OrderController {
         return ResponseEntity.status(HttpStatus.CREATED).body(result.order());
     }
 
+    @GetMapping
+    @Operation(summary = "List orders scoped to the authenticated user's role and identity")
+    public ResponseEntity<List<OrderDtos.OrderResponse>> listOrders(
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok(orderService.listOrders(user));
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "Get order details including id, status, and total")
     public ResponseEntity<OrderDtos.OrderResponse> getOrder(

@@ -117,7 +117,7 @@ public class Order extends BaseEntity {
     @Column(name = "dispatch_failure_reason", length = 120)
     private String dispatchFailureReason;
 
-    @Column(name = "dispatch_attempts", nullable = false)
+    @Column(name = "dispatch_attempts", nullable = false, columnDefinition = "integer not null default 0")
     @Builder.Default
     private int dispatchAttempts = 0;
 

@@ -12,6 +12,8 @@ import com.tomato.live.order.Order;
 import com.tomato.live.order.OrderRepository;
 import com.tomato.live.order.OrderStatus;
 import com.tomato.live.payment.HmacSignatureVerifier;
+import com.tomato.live.restaurant.Restaurant;
+import com.tomato.live.restaurant.RestaurantRepository;
 import com.tomato.live.rider.Rider;
 import com.tomato.live.rider.RiderRepository;
 import com.tomato.live.security.AuthenticatedUser;
@@ -60,6 +62,7 @@ class TomatoLiveIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private TestLocationStoreConfig.InMemoryLocationStore locationStore;
     @Autowired private OrderRepository orderRepository;
+    @Autowired private RestaurantRepository restaurantRepository;
     @Autowired private RiderRepository riderRepository;
     @Autowired private DeliveryOfferRepository offerRepository;
     @Autowired private DispatchService dispatchService;
@@ -107,6 +110,326 @@ class TomatoLiveIntegrationTest {
         mockMvc.perform(get("/api/orders/" + UUID.randomUUID()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void allThreeRolesRegisterLoginSessionAndInvalidCredentialsWork() throws Exception {
+        String[] roles = {"CUSTOMER", "RESTAURANT", "RIDER"};
+        for (String role : roles) {
+            String email = role.toLowerCase() + "-" + UUID.randomUUID() + "@tomato.test";
+            String extra = switch (role) {
+                case "RESTAURANT" -> ",\"restaurantName\":\"Spice Test Kitchen\"";
+                case "RIDER" -> ",\"capacity\":3";
+                default -> "";
+            };
+
+            // Register
+            MvcResult reg = mockMvc.perform(post("/api/auth/register")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"name":"Test %s","email":"%s","password":"StrongPassword123!","role":"%s"%s}
+                                    """.formatted(role, email, role, extra)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.role").value(role))
+                    .andExpect(jsonPath("$.token").isNotEmpty())
+                    .andExpect(jsonPath("$.actorId").isNotEmpty())
+                    .andReturn();
+            String regActorId = objectMapper.readTree(reg.getResponse().getContentAsString()).path("actorId").asText();
+
+            // Duplicate email -> 409 EMAIL_ALREADY_EXISTS
+            mockMvc.perform(post("/api/auth/register")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"name":"Dup","email":"%s","password":"StrongPassword123!","role":"%s"}
+                                    """.formatted(email, role)))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_EXISTS"));
+
+            // Wrong password -> 401 INVALID_CREDENTIALS
+            mockMvc.perform(post("/api/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"email":"%s","password":"WrongPassword!"}
+                                    """.formatted(email)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+
+            // Valid login -> 200 with JWT and matching role/actorId
+            MvcResult login = mockMvc.perform(post("/api/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"email":"%s","password":"StrongPassword123!"}
+                                    """.formatted(email)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.role").value(role))
+                    .andExpect(jsonPath("$.actorId").value(regActorId))
+                    .andExpect(jsonPath("$.token").isNotEmpty())
+                    .andReturn();
+            String token = objectMapper.readTree(login.getResponse().getContentAsString()).path("token").asText();
+
+            // Session check /api/auth/me with JWT -> 200 with matching role & actorId
+            mockMvc.perform(get("/api/auth/me")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.role").value(role))
+                    .andExpect(jsonPath("$.actorId").value(regActorId))
+                    .andExpect(jsonPath("$.email").value(email));
+        }
+
+        // Unknown email -> 401 INVALID_CREDENTIALS
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"nobody-%s@tomato.test","password":"StrongPassword123!"}
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void listOrdersIsStrictlyRoleScopedAndAuthMePreservesName() throws Exception {
+        // Verify GET /api/auth/me preserves display name
+        String custEmail = "named-" + UUID.randomUUID() + "@tomato.test";
+        MvcResult regCust = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Priya Verma","email":"%s","password":"StrongPassword123!","role":"CUSTOMER"}
+                                """.formatted(custEmail)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String namedToken = objectMapper.readTree(regCust.getResponse().getContentAsString()).path("token").asText();
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + namedToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Priya Verma"))
+                .andExpect(jsonPath("$.role").value("CUSTOMER"));
+
+        // Create 2 riders, 2 restaurants, 2 customers
+        JsonNode actors = createActors(2, 2, 2, 2);
+        String rider1Id = actors.path("riders").get(0).path("id").asText();
+        String rider1Token = actors.path("riders").get(0).path("token").asText();
+        String rider2Token = actors.path("riders").get(1).path("token").asText();
+        String rest1Id = actors.path("restaurants").get(0).path("id").asText();
+        String rest1Token = actors.path("restaurants").get(0).path("token").asText();
+        String rest2Id = actors.path("restaurants").get(1).path("id").asText();
+        String rest2Token = actors.path("restaurants").get(1).path("token").asText();
+        String cust1Token = actors.path("customers").get(0).path("token").asText();
+        String cust2Token = actors.path("customers").get(1).path("token").asText();
+
+        String order1Id = createOrder(cust1Token, rest1Id, new BigDecimal("290.00"));
+        String order2Id = createOrder(cust2Token, rest2Id, new BigDecimal("410.00"));
+
+        // Customer 1 sees only order1; Customer 2 sees only order2
+        mockMvc.perform(get("/api/orders").header("Authorization", "Bearer " + cust1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(order1Id));
+        mockMvc.perform(get("/api/orders").header("Authorization", "Bearer " + cust2Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(order2Id));
+
+        // Restaurant 1 sees only order1; Restaurant 2 sees only order2
+        mockMvc.perform(get("/api/orders").header("Authorization", "Bearer " + rest1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(order1Id));
+        mockMvc.perform(get("/api/orders").header("Authorization", "Bearer " + rest2Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(order2Id));
+
+        // Failed payment blocks acceptance (409 PAYMENT_REQUIRED)
+        String failedPayload = """
+                {"id":"evt_fail_%s","type":"payment.failed","data":{"order_id":"%s","amount":290.00}}
+                """.formatted(UUID.randomUUID(), order1Id).trim();
+        mockMvc.perform(post("/api/payments/webhook")
+                        .header("X-Signature", sign(Instant.now().getEpochSecond(), failedPayload))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(failedPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payment_status").value("FAILED"));
+
+        mockMvc.perform(post("/api/orders/" + order1Id + "/status")
+                        .header("Authorization", "Bearer " + rest1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_REQUIRED"));
+
+        // Retry with payment.succeeded -> succeeds and allows full lifecycle
+        String okPayload = """
+                {"id":"evt_ok_%s","type":"payment.succeeded","data":{"order_id":"%s","amount":290.00}}
+                """.formatted(UUID.randomUUID(), order1Id).trim();
+        mockMvc.perform(post("/api/payments/webhook")
+                        .header("X-Signature", sign(Instant.now().getEpochSecond(), okPayload))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(okPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payment_status").value("SUCCEEDED"));
+
+        mockMvc.perform(post("/api/orders/" + order1Id + "/status")
+                        .header("Authorization", "Bearer " + rest1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isOk());
+
+        // Rider 1 assigned after READY
+        pingRider(rider1Id, rider1Token, 12.9718, 77.5948);
+        mockMvc.perform(post("/api/orders/" + order1Id + "/ready")
+                        .header("Authorization", "Bearer " + rest1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("READY"));
+
+        dispatchService.dispatchOrder(UUID.fromString(order1Id));
+        List<DeliveryOffer> pending = offerRepository.findPendingOffersForOrder(UUID.fromString(order1Id));
+        assertThat(pending).hasSize(1);
+        DeliveryOffer offer = pending.get(0);
+        assertThat(offer.getRiderId()).isEqualTo(UUID.fromString(rider1Id));
+
+        mockMvc.perform(post("/api/riders/" + rider1Id + "/offers/" + offer.getId() + "/accept")
+                        .header("Authorization", "Bearer " + rider1Token))
+                .andExpect(status().isOk());
+
+        // Rider 1 sees order1; Rider 2 sees empty list
+        mockMvc.perform(get("/api/orders").header("Authorization", "Bearer " + rider1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(order1Id));
+        mockMvc.perform(get("/api/orders").header("Authorization", "Bearer " + rider2Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        // Unauthenticated GET /api/orders returns 401
+        mockMvc.perform(get("/api/orders"))
+                .andExpect(status().isUnauthorized());
+
+        // Rider picks up & delivers -> capacity released back to 0
+        mockMvc.perform(post("/api/orders/" + order1Id + "/status")
+                        .header("Authorization", "Bearer " + rider1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"PICKED_UP\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/orders/" + order1Id + "/status")
+                        .header("Authorization", "Bearer " + rider1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DELIVERED\"}"))
+                .andExpect(status().isOk());
+
+        Rider released = riderRepository.findById(UUID.fromString(rider1Id)).orElseThrow();
+        assertThat(released.getActiveOrderCount()).isZero();
+    }
+
+    @Test
+    void checkoutValidationHandlesItemsClosedRestaurantDuplicatesAndPersistsDefaults() throws Exception {
+        JsonNode actors = createActors(0, 1, 1, 2);
+        String restId = actors.path("restaurants").get(0).path("id").asText();
+        String custToken = actors.path("customers").get(0).path("token").asText();
+
+        // 1. Multiple items with different quantities + exact server total validation -> 201 Created
+        String idemKey = "idem-checkout-" + UUID.randomUUID();
+        String validPayload = """
+                {
+                  "restaurant_id": "%s",
+                  "items": [
+                    {"name": "Paneer Butter Masala", "quantity": 2, "unit_price": 240.00},
+                    {"name": "Garlic Naan", "quantity": 3, "unit_price": 60.00}
+                  ],
+                  "total": 660.00,
+                  "delivery_lat": 12.9796,
+                  "delivery_lng": 77.6026,
+                  "delivery_address": "100 Feet Road, Indiranagar"
+                }
+                """.formatted(restId);
+
+        MvcResult created = mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + custToken)
+                        .header("Idempotency-Key", idemKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validPayload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PLACED"))
+                .andExpect(jsonPath("$.total").value(660.00))
+                .andExpect(jsonPath("$.dispatch_attempts").value(0))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andReturn();
+        String createdId = objectMapper.readTree(created.getResponse().getContentAsString()).path("id").asText();
+
+        // Verify persisted in database with dispatchAttempts=0
+        Order persisted = orderRepository.findById(UUID.fromString(createdId)).orElseThrow();
+        assertThat(persisted.getDispatchAttempts()).isZero();
+        assertThat(persisted.getDispatchFailureReason()).isNull();
+        assertThat(persisted.getDeliveryAddress()).isEqualTo("100 Feet Road, Indiranagar");
+        assertThat(persisted.getItems()).hasSize(2);
+
+        // 2. Duplicate Place Order click with same Idempotency-Key -> returns same order, no duplicate row
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + custToken)
+                        .header("Idempotency-Key", idemKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validPayload))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Idempotent-Replay", "true"))
+                .andExpect(jsonPath("$.id").value(createdId));
+
+        // 3. Invalid quantity (0) rejected with 400 VALIDATION_ERROR
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + custToken)
+                        .header("Idempotency-Key", "idem-bad-qty-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"restaurant_id":"%s","items":[{"name":"Dosa","quantity":0,"unit_price":100}],"total":100}
+                                """.formatted(restId)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        // 4. Total mismatch rejected with 400 TOTAL_MISMATCH
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + custToken)
+                        .header("Idempotency-Key", "idem-mismatch-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"restaurant_id":"%s","items":[{"name":"Dosa","quantity":2,"unit_price":100}],"total":150}
+                                """.formatted(restId)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TOTAL_MISMATCH"));
+
+        // 5. Missing restaurant rejected with 404 RESTAURANT_NOT_FOUND
+        mockMvc.perform(post("/api/orders")
+                        .header("Authorization", "Bearer " + custToken)
+                        .header("Idempotency-Key", "idem-norest-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"restaurant_id":"%s","items":[{"name":"Dosa","quantity":1,"unit_price":100}],"total":100}
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESTAURANT_NOT_FOUND"));
+
+        // 6. Closed restaurant rejected with 409 RESTAURANT_CLOSED
+        Restaurant r = restaurantRepository.findById(UUID.fromString(restId)).orElseThrow();
+        r.setOpen(false);
+        restaurantRepository.saveAndFlush(r);
+        try {
+            mockMvc.perform(post("/api/orders")
+                            .header("Authorization", "Bearer " + custToken)
+                            .header("Idempotency-Key", "idem-closed-" + UUID.randomUUID())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"restaurant_id":"%s","items":[{"name":"Dosa","quantity":1,"unit_price":100}],"total":100}
+                                    """.formatted(restId)))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("RESTAURANT_CLOSED"));
+        } finally {
+            r.setOpen(true);
+            restaurantRepository.saveAndFlush(r);
+        }
+
+        // 7. Customer sees created order in order history (GET /api/orders)
+        mockMvc.perform(get("/api/orders")
+                        .header("Authorization", "Bearer " + custToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(createdId))
+                .andExpect(jsonPath("$[0].delivery_address").value("100 Feet Road, Indiranagar"));
     }
 
     @Test

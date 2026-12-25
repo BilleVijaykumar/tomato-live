@@ -116,6 +116,23 @@ public class OrderService {
     }
 
     @Transactional(readOnly = true)
+    public List<OrderDtos.OrderResponse> listOrders(AuthenticatedUser user) {
+        List<Order> orders;
+        if (user.isAdmin()) {
+            orders = orderRepository.findTop100ByOrderByCreatedAtDesc();
+        } else if (user.hasRole(Role.CUSTOMER)) {
+            orders = orderRepository.findByCustomerIdOrderByCreatedAtDesc(user.userId());
+        } else if (user.hasRole(Role.RESTAURANT)) {
+            orders = orderRepository.findByRestaurantIdOrderByCreatedAtDesc(user.effectiveActorId());
+        } else if (user.hasRole(Role.RIDER)) {
+            orders = orderRepository.findByAssignedRiderIdOrderByCreatedAtDesc(user.effectiveActorId());
+        } else {
+            throw ApiException.forbidden("FORBIDDEN", "You do not have permission to list orders");
+        }
+        return orders.stream().map(OrderDtos.OrderResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
     public OrderDtos.OrderResponse getOrder(UUID orderId, AuthenticatedUser user) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found: " + orderId));

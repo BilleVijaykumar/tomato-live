@@ -1,11 +1,39 @@
 export const AUTH_COOKIE_NAME = "tomato_token";
+export const BFF_PROXY_HEADER = "x-tomato-bff-proxy";
+export const UPSTREAM_TIMEOUT_MS = 10_000;
 
 export function getBackendBaseUrl(): string {
   const url =
     process.env.API_BASE_URL ||
     process.env.NEXT_PUBLIC_API_BASE_URL ||
-    "http://localhost:8080";
+    "http://127.0.0.1:8080";
   return url.replace(/\/+$/, "");
+}
+
+/**
+ * Detect when a BFF route accidentally calls back into itself through Nginx
+ * (for example, when API_BASE_URL is unset on EC2 and falls back to the public
+ * NEXT_PUBLIC_API_BASE_URL domain). Breaking immediately avoids infinite loops.
+ */
+export function isSelfProxyLoop(request: Request): boolean {
+  return request.headers.get(BFF_PROXY_HEADER) === "1";
+}
+
+/**
+ * Warn in server logs when the resolved upstream backend origin matches the
+ * incoming request origin, which causes /api/auth/* requests to loop back into Next.js.
+ */
+export function isUpstreamSameOrigin(request: Request, backendBaseUrl: string): boolean {
+  try {
+    const incomingHost =
+      request.headers.get("x-forwarded-host")?.split(",")[0].trim() ||
+      request.headers.get("host")?.split(",")[0].trim() ||
+      new URL(request.url).host;
+    const upstreamHost = new URL(backendBaseUrl).host;
+    return Boolean(incomingHost) && incomingHost.toLowerCase() === upstreamHost.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 /**

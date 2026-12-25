@@ -19,10 +19,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
-  addRiderActiveOrderId,
-  getRiderActiveOrderIds,
   rememberOrderId,
-  removeRiderActiveOrderId,
 } from "@/lib/order-store";
 import type { OrderResponse } from "@/lib/types";
 import { formatCurrency, formatShortId, ORDER_STATUS_META } from "@/lib/utils";
@@ -40,16 +37,9 @@ function RiderDashboardContent() {
   const [streamingGps, setStreamingGps] = useState(false);
   const [lastCoords, setLastCoords] = useState<{ lat: number; lng: number; at: string } | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
-  const [activeOrderIds, setActiveOrderIds] = useState<string[]>([]);
   const [orderLookupId, setOrderLookupId] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useEffect(() => {
-    if (riderId) {
-      setActiveOrderIds(getRiderActiveOrderIds(riderId));
-    }
-  }, [riderId]);
 
   const riderQuery = useQuery({
     queryKey: ["rider-profile", riderId],
@@ -66,16 +56,9 @@ function RiderDashboardContent() {
   });
 
   const activeOrdersQuery = useQuery<OrderResponse[]>({
-    queryKey: ["rider-active-orders", riderId, activeOrderIds.join(",")],
-    enabled: Boolean(user && riderId && activeOrderIds.length > 0),
-    queryFn: async () => {
-      const results = await Promise.allSettled(
-        activeOrderIds.map((id) => api.orders.getById(id))
-      );
-      return results
-        .filter((r): r is PromiseFulfilledResult<OrderResponse> => r.status === "fulfilled")
-        .map((r) => r.value);
-    },
+    queryKey: ["rider-active-orders", riderId],
+    enabled: Boolean(user && user.role === "RIDER" && riderId),
+    queryFn: () => api.orders.list(),
     refetchInterval: 5000,
   });
 
@@ -147,7 +130,6 @@ function RiderDashboardContent() {
     try {
       await api.riders.acceptOffer(riderId, offerId);
       rememberOrderId(orderId);
-      setActiveOrderIds(addRiderActiveOrderId(riderId, orderId));
       toast.success("Offer accepted! Head to restaurant for pickup.");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["rider-offers", riderId] }),
@@ -182,7 +164,6 @@ function RiderDashboardContent() {
     try {
       const order = await api.orders.getById(id);
       rememberOrderId(order.id);
-      setActiveOrderIds(addRiderActiveOrderId(riderId, order.id));
       setOrderLookupId("");
       toast.success(`Loaded assigned order ${formatShortId(order.id)}.`);
       await queryClient.invalidateQueries({ queryKey: ["rider-active-orders", riderId] });
@@ -196,9 +177,6 @@ function RiderDashboardContent() {
     try {
       await api.orders.updateStatus(orderId, status);
       toast.success(`Order marked ${status}`);
-      if (status === "DELIVERED") {
-        setActiveOrderIds(removeRiderActiveOrderId(riderId, orderId));
-      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["rider-profile", riderId] }),
         queryClient.invalidateQueries({ queryKey: ["rider-active-orders", riderId] }),
@@ -218,7 +196,10 @@ function RiderDashboardContent() {
 
   const rider = riderQuery.data;
   const offers = offersQuery.data?.offers ?? [];
-  const activeOrders = activeOrdersQuery.data ?? [];
+  const allAssignedOrders = activeOrdersQuery.data ?? [];
+  const activeOrders = allAssignedOrders.filter(
+    (o) => o.status === "READY" || o.status === "PICKED_UP"
+  );
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">

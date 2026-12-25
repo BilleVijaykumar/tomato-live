@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Clock, Package, Search } from "lucide-react";
 import { api } from "@/lib/api";
-import { getTrackedOrderIds, rememberOrderId } from "@/lib/order-store";
+import { rememberOrderId } from "@/lib/order-store";
 import { formatCurrency, formatShortId, formatTimeAgo, ORDER_STATUS_META } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
 import { RoleGuard } from "@/components/auth/role-guard";
@@ -19,21 +19,12 @@ function OrdersIndexContent() {
   const router = useRouter();
   const { user } = useAuth();
   const [lookupId, setLookupId] = useState("");
-  const [trackedIds, setTrackedIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    setTrackedIds(getTrackedOrderIds());
-  }, []);
 
   const ordersQuery = useQuery<OrderResponse[]>({
-    queryKey: ["tracked-orders", trackedIds.join(","), user?.userId],
-    enabled: Boolean(user && trackedIds.length > 0),
-    queryFn: async () => {
-      const results = await Promise.allSettled(trackedIds.slice(0, 12).map((id) => api.orders.getById(id)));
-      return results
-        .filter((r): r is PromiseFulfilledResult<OrderResponse> => r.status === "fulfilled")
-        .map((r) => r.value);
-    },
+    queryKey: ["my-orders", user?.userId],
+    enabled: Boolean(user),
+    queryFn: () => api.orders.list(),
+    refetchInterval: 10000,
   });
 
   function handleLookup(e: React.FormEvent) {
@@ -121,7 +112,7 @@ function OrdersIndexContent() {
         <Card className="mt-8 p-12 text-center">
           <Package className="mx-auto h-10 w-10 text-neutral-300" />
           <h3 className="mt-4 font-display text-base font-bold text-[#171717]">
-            No orders tracked in this browser yet
+            No orders yet
           </h3>
           <p className="mt-1 text-sm text-neutral-500">
             Place an order or enter an order ID above to follow your delivery live.

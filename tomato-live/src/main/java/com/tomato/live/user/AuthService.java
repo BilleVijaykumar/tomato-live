@@ -122,4 +122,18 @@ public class AuthService {
                 jwtService.getExpirationSeconds()
         );
     }
+
+    @Transactional(readOnly = true)
+    public AuthDtos.UserProfileResponse getProfile(com.tomato.live.security.AuthenticatedUser authUser) {
+        String name = userRepository.findById(authUser.userId())
+                .map(User::getName)
+                .orElse(null);
+        return new AuthDtos.UserProfileResponse(
+                authUser.userId(),
+                authUser.effectiveActorId(),
+                name,
+                authUser.email(),
+                authUser.role()
+        );
+    }
 }
