@@ -618,6 +618,139 @@ class TomatoLiveIntegrationTest {
     }
 
     @Test
+    void crossRoleAndCrossTenantAuthorizationMatrix() throws Exception {
+        // 1. Unauthenticated GET /api/auth/me returns 401 (never NPE/500)
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        // 2. Public registration with ADMIN role is forbidden
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Bad Admin","email":"badadmin-%s@tomato.test","password":"StrongPassword123!","role":"ADMIN"}
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ADMIN_REGISTRATION_FORBIDDEN"));
+
+        JsonNode actors = createActors(2, 2, 2, 2);
+        String rider1Id = actors.path("riders").get(0).path("id").asText();
+        String rider1Token = actors.path("riders").get(0).path("token").asText();
+        String rider2Id = actors.path("riders").get(1).path("id").asText();
+        String rider2Token = actors.path("riders").get(1).path("token").asText();
+        String rest1Id = actors.path("restaurants").get(0).path("id").asText();
+        String rest1Token = actors.path("restaurants").get(0).path("token").asText();
+        String rest2Token = actors.path("restaurants").get(1).path("token").asText();
+        String cust1Token = actors.path("customers").get(0).path("token").asText();
+        String cust2Token = actors.path("customers").get(1).path("token").asText();
+
+        // 3. Authenticated GET /api/auth/me returns current user role
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + cust1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("CUSTOMER"));
+
+        // Customer 1 creates an order at Restaurant 1
+        String orderId = createOrder(cust1Token, rest1Id, new BigDecimal("210.00"));
+
+        // 4. Customer 2 cannot read, track, cancel, or ask support about Customer 1's order
+        mockMvc.perform(get("/api/orders/" + orderId)
+                        .header("Authorization", "Bearer " + cust2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/orders/" + orderId + "/track")
+                        .header("Authorization", "Bearer " + cust2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/orders/" + orderId + "/status")
+                        .header("Authorization", "Bearer " + cust2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/support/ask")
+                        .header("Authorization", "Bearer " + cust2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"order_id":"%s","question":"Where is my order?"}
+                                """.formatted(orderId)))
+                .andExpect(status().isForbidden());
+
+        // 5. Customer cannot call rider or restaurant management APIs
+        mockMvc.perform(get("/api/riders/" + rider1Id + "/offers")
+                        .header("Authorization", "Bearer " + cust1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/riders/" + rider1Id + "/location")
+                        .header("Authorization", "Bearer " + cust1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lat\":12.9716,\"lng\":77.5946}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/orders/" + orderId + "/ready")
+                        .header("Authorization", "Bearer " + cust1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/restaurants")
+                        .header("Authorization", "Bearer " + cust1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Unauthorized Kitchen\",\"lat\":12.97,\"lng\":77.59}"))
+                .andExpect(status().isForbidden());
+
+        // 6. Restaurant 2 cannot read or update Restaurant 1's order
+        mockMvc.perform(get("/api/orders/" + orderId)
+                        .header("Authorization", "Bearer " + rest2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/orders/" + orderId + "/status")
+                        .header("Authorization", "Bearer " + rest2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isForbidden());
+
+        // 7. Restaurant cannot call rider APIs
+        mockMvc.perform(get("/api/riders/" + rider1Id + "/offers")
+                        .header("Authorization", "Bearer " + rest1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/riders/" + rider1Id + "/location")
+                        .header("Authorization", "Bearer " + rest1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lat\":12.9716,\"lng\":77.5946}"))
+                .andExpect(status().isForbidden());
+
+        // 8. Rider 2 cannot access Rider 1's profile, offers, location, or accept Rider 1's offer
+        mockMvc.perform(get("/api/riders/" + rider1Id)
+                        .header("Authorization", "Bearer " + rider2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/riders/" + rider1Id + "/offers")
+                        .header("Authorization", "Bearer " + rider2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/riders/" + rider1Id + "/location")
+                        .header("Authorization", "Bearer " + rider2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lat\":12.9716,\"lng\":77.5946}"))
+                .andExpect(status().isForbidden());
+
+        DeliveryOffer offerForRider1 = offerRepository.saveAndFlush(DeliveryOffer.builder()
+                .orderId(UUID.fromString(orderId))
+                .riderId(UUID.fromString(rider1Id))
+                .status(OfferStatus.PENDING)
+                .distanceKm(0.5)
+                .offeredAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(30))
+                .build());
+        mockMvc.perform(post("/api/riders/" + rider1Id + "/offers/" + offerForRider1.getId() + "/accept")
+                        .header("Authorization", "Bearer " + rider2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/offers/" + offerForRider1.getId() + "/accept")
+                        .header("Authorization", "Bearer " + rider2Token))
+                .andExpect(status().isForbidden());
+
+        // 9. Rider cannot call restaurant management APIs or create restaurants
+        mockMvc.perform(post("/api/orders/" + orderId + "/ready")
+                        .header("Authorization", "Bearer " + rider1Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/restaurants")
+                        .header("Authorization", "Bearer " + rider1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Rider Kitchen\",\"lat\":12.97,\"lng\":77.59}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void openApiDocsAreAccessible() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

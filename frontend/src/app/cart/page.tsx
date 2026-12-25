@@ -26,12 +26,13 @@ import {
 } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useCart } from "@/components/providers/cart-provider";
+import { RoleGuard } from "@/components/auth/role-guard";
 import type { OrderResponse } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-export default function CartPage() {
+function CartContent() {
   const router = useRouter();
   const { user, logout, refresh } = useAuth();
   const {
@@ -53,7 +54,7 @@ export default function CartPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const isPreviewCart = isDemoId(cart.restaurantId) || !isUuid(cart.restaurantId);
-  const isWrongRole = Boolean(user && user.role !== "CUSTOMER" && user.role !== "ADMIN");
+  const isWrongRole = Boolean(user && user.role !== "CUSTOMER");
 
   // Keep Idempotency-Key stable for double-click safety on identical payload,
   // but regenerate automatically if cart contents, address, or total change.
@@ -82,7 +83,7 @@ export default function CartPage() {
       return;
     }
     if (isWrongRole && user) {
-      const msg = `You are currently signed in as ${user.role}. Only CUSTOMER or ADMIN accounts can place orders.`;
+      const msg = "Please sign in with a customer account to place an order.";
       setSubmitError(msg);
       toast.error(msg);
       return;
@@ -90,7 +91,7 @@ export default function CartPage() {
     if (!cart.restaurantId || cart.items.length === 0) return;
     if (isPreviewCart) {
       const msg =
-        "This cart contains items from a demo preview kitchen. Clear it and select a live backend restaurant to place a real order.";
+        "Please sign in and choose an available restaurant to place your order.";
       setSubmitError(msg);
       toast.error(msg);
       return;
@@ -116,7 +117,7 @@ export default function CartPage() {
       rememberOrderId(order.id);
       setCreatedOrder(order);
       clearCart();
-      toast.success("Order placed! Complete payment to unlock restaurant acceptance.");
+      toast.success("Order placed! Complete payment to notify the restaurant.");
     } catch (err) {
       const apiErr = err instanceof ApiError ? err : null;
       if (apiErr?.status === 401 || apiErr?.status === 403) {
@@ -138,13 +139,13 @@ export default function CartPage() {
         order_id: createdOrder.id,
         amount: Number(createdOrder.total),
       });
-      toast.success("Mock payment webhook verified! Redirecting to live tracking...");
+      toast.success("Payment confirmed! Opening live tracking...");
       router.push(`/orders/${createdOrder.id}`);
     } catch (err) {
       toast.error(
         err instanceof ApiError
           ? err.message
-          : "Mock payment failed. You can still track the order and sign the webhook directly."
+          : "Payment could not be completed right now. Please try again."
       );
     } finally {
       setPaying(false);
@@ -180,12 +181,10 @@ export default function CartPage() {
           </p>
 
           <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left text-xs text-amber-800">
-            <p className="font-bold">Mock Payment Step (Dev / Demo Flow)</p>
+            <p className="font-bold">Complete Payment (Test Mode)</p>
             <p className="mt-1 leading-relaxed">
-              The backend rejects <code className="font-semibold">PLACED → ACCEPTED</code> until a
-              signed HMAC-SHA256 <code className="font-semibold">payment.succeeded</code> webhook
-              arrives. Clicking below triggers our server-side relay so the webhook secret stays
-              private.
+              Your order is waiting for payment confirmation before the restaurant begins
+              preparing it. No real money is charged in test mode.
             </p>
           </div>
 
@@ -198,7 +197,7 @@ export default function CartPage() {
               className="flex-1"
             >
               {paying ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
-              Confirm Mock Payment
+              Complete Test Payment
             </Button>
             <Link href={`/orders/${createdOrder.id}`} className="flex-1">
               <Button variant="outline" size="lg" className="w-full">
@@ -240,9 +239,7 @@ export default function CartPage() {
       {isWrongRole && user && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <span>
-            <strong>Signed in as {user.role}:</strong> Your current browser session is{" "}
-            <code>{user.email}</code> ({user.role}). Only <strong>CUSTOMER</strong> or{" "}
-            <strong>ADMIN</strong> accounts can place orders.
+            Please sign in with a <strong>Customer</strong> account ({user.email} is not a customer account) to place orders.
           </span>
           <Button
             size="sm"
@@ -260,8 +257,7 @@ export default function CartPage() {
       {isPreviewCart && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
           <span>
-            <strong>Demo preview kitchen in cart:</strong> These items came from a preview showcase
-            restaurant. Clear this cart and pick a real backend kitchen to submit a live order.
+            Please sign in and choose an available restaurant to place your order.
           </span>
           <Button
             size="sm"
@@ -272,7 +268,7 @@ export default function CartPage() {
               router.push("/restaurants");
             }}
           >
-            Clear & Browse Live Restaurants
+            Browse Restaurants
           </Button>
         </div>
       )}
@@ -345,10 +341,6 @@ export default function CartPage() {
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Flat / Street / Landmark"
               />
-              <p className="text-[11px] text-neutral-400">
-                Drop-off coordinates: {(location.lat + 0.008).toFixed(4)},{" "}
-                {(location.lng + 0.008).toFixed(4)}
-              </p>
             </div>
           </Card>
         </div>
@@ -380,10 +372,7 @@ export default function CartPage() {
 
             <div className="mt-4 rounded-xl bg-[#f0fdf4] p-3 text-[11px] text-[#15803d] flex items-start gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>
-                Protected by idempotent checkout (<code>Idempotency-Key</code>) and HMAC-SHA256
-                payment verification.
-              </span>
+              <span>Safe, secure checkout with duplicate-order protection.</span>
             </div>
 
             <Button
@@ -409,5 +398,13 @@ export default function CartPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function CartPage() {
+  return (
+    <RoleGuard allowedRoles={["CUSTOMER"]} requireAuth={false}>
+      <CartContent />
+    </RoleGuard>
   );
 }

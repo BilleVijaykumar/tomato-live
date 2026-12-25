@@ -116,8 +116,13 @@ export EVAL_ENABLED=true
 - `POST /api/auth/login` — Email/password login returning JWT
 - `GET /api/auth/me` — Current authenticated principal
 - `GET /api/orders/{id}/history` — Status transition audit log
+- `GET /api/orders/{id}/status` — Status & dispatch diagnostics (`dispatch_failure_reason`, `dispatch_attempts`)
+- `POST /api/orders/{id}/ready` — Compatible alias transitioning `ACCEPTED → READY` and triggering async dispatch
+- `POST /api/offers/{offerId}/accept`, `POST /api/offers/{offerId}/reject` — Compatible aliases for rider offer acceptance/rejection
 - `GET /api/restaurants`, `POST /api/restaurants`, `GET /api/restaurants/{id}`
 - `GET /api/riders/{id}`, `PATCH /api/riders/{id}/availability`, `PATCH /api/riders/{id}/capacity`
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for full database constraints, Haversine progressive radius expansion (`2 → 5 → 10 km`), deterministic tie-breaking, approximate ETA formula (`roadDistanceMultiplier`), Kafka DLQ retry strategy, and out-of-order GPS validation.
 
 ### Example Calls
 
@@ -208,11 +213,15 @@ python3 scripts/simulate.py --base-url http://localhost:8080 --riders 100 --orde
 | `PAYMENT_WEBHOOK_SECRET` | *(empty in default, `whsec_aiopen_r2_test` in compose)* | HMAC-SHA256 webhook secret |
 | `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | `300` | Anti-replay timestamp tolerance |
 | `EVAL_ENABLED` | `false` (`true` in compose) | Enables `POST /api/eval/actors` |
-| `DISPATCH_RADIUS_KM` | `5.0` | Initial nearest-rider search radius |
-| `DISPATCH_MAX_RADIUS_KM` | `15.0` | Expanded search radius |
+| `DISPATCH_SEARCH_RADII_KM` | `2.0,5.0,10.0` | Progressive radius expansion steps (km) |
+| `DISPATCH_RADIUS_KM` | `5.0` | Legacy/fallback initial search radius |
+| `DISPATCH_MAX_RADIUS_KM` | `10.0` | Maximum search radius |
 | `DISPATCH_BATCH_RADIUS_KM` | `2.0` | Drop-off proximity for order batching bonus |
 | `DISPATCH_OFFER_TIMEOUT_SECONDS` | `30` | Rider acceptance window |
+| `DISPATCH_KAFKA_DLQ_TOPIC` | `tomato.order.dispatch.dlq` | Dead-letter topic after 3 consumer retries |
 | `LOCATION_OFFLINE_THRESHOLD_SECONDS` | `60` | Silence duration before rider goes offline |
+| `LOCATION_MAX_REALISTIC_SPEED_KMH` | `160.0` | Threshold to flag suspicious GPS jumps |
+| `ETA_ROAD_MULTIPLIER` | `1.3` | Straight-line to approximate road multiplier |
 | `RATE_LIMIT_ENABLED` | `true` | Enable per-IP fixed-window rate limiter |
 | `RATE_LIMIT_PER_MINUTE` | `6000` | Requests per IP per minute |
 | `LLM_API_URL` / `LLM_API_KEY` / `LLM_MODEL` | *(optional)* | Optional OpenAI-compatible LLM for support |

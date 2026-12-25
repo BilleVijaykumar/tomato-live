@@ -29,6 +29,36 @@ export class ApiError extends Error {
   }
 }
 
+function toFriendlyMessage(status: number, code?: string, serverMessage?: string): string {
+  if (status === 0 || code === "NETWORK_ERROR" || code === "BACKEND_UNAVAILABLE" || status === 503) {
+    return "We are unable to connect right now. Please try again shortly.";
+  }
+  if (status >= 500) {
+    return "Something went wrong. Please try again.";
+  }
+  if (status === 429 || code === "RATE_LIMIT_EXCEEDED") {
+    return "Too many requests right now. Please wait a moment and try again.";
+  }
+  if (status === 401) {
+    if (code === "INVALID_CREDENTIALS") return "Invalid email or password.";
+    return "Please sign in to continue.";
+  }
+  if (code === "EMAIL_ALREADY_EXISTS") return "An account with this email already exists.";
+  if (code === "PAYMENT_REQUIRED") {
+    return "Payment must be completed before the restaurant can accept this order.";
+  }
+  if (code === "OFFER_EXPIRED") return "This delivery offer has expired.";
+  if (code === "ORDER_ALREADY_ASSIGNED") return "This order has already been accepted by another rider.";
+  if (code === "RIDER_UNAVAILABLE") return "You are currently unavailable to accept offers.";
+  if (code === "RIDER_CAPACITY_EXCEEDED") return "You have reached your maximum active deliveries.";
+  if (serverMessage && !/internal|exception|sql|stack|localhost|http:\/\/|https:\/\/|\/api\//i.test(serverMessage)) {
+    return serverMessage;
+  }
+  if (status === 403) return "You do not have permission to perform this action.";
+  if (status === 404) return "We couldn't find what you were looking for.";
+  return "Something went wrong. Please try again.";
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -44,7 +74,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       cache: "no-store",
     });
   } catch {
-    throw new ApiError(0, "NETWORK_ERROR", "Unable to reach the server. Check that the backend is running.");
+    throw new ApiError(0, "NETWORK_ERROR", "We are unable to connect right now. Please try again shortly.");
   }
 
   const text = await response.text();
@@ -62,7 +92,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(
       response.status,
       err.code ?? "API_ERROR",
-      err.message ?? `Request failed with status ${response.status}`,
+      toFriendlyMessage(response.status, err.code, err.message),
       err.details
     );
   }

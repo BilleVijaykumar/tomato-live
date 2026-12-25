@@ -9,12 +9,13 @@ import { api } from "@/lib/api";
 import { getTrackedOrderIds, rememberOrderId } from "@/lib/order-store";
 import { formatCurrency, formatShortId, formatTimeAgo, ORDER_STATUS_META } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
+import { RoleGuard } from "@/components/auth/role-guard";
 import type { OrderResponse } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
-export default function OrdersIndexPage() {
+function OrdersIndexContent() {
   const router = useRouter();
   const { user } = useAuth();
   const [lookupId, setLookupId] = useState("");
@@ -47,7 +48,7 @@ export default function OrdersIndexPage() {
     <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
       <h1 className="font-display text-3xl font-extrabold text-[#171717]">Track Your Order</h1>
       <p className="mt-1 text-sm text-neutral-500">
-        Enter any order UUID to subscribe to live Server-Sent Events tracking.
+        Enter your order ID to view live preparation and delivery updates.
       </p>
 
       <Card className="mt-6 p-5">
@@ -57,7 +58,7 @@ export default function OrdersIndexPage() {
             <Input
               value={lookupId}
               onChange={(e) => setLookupId(e.target.value)}
-              placeholder="Paste Order UUID (e.g. 550e8400-e29b-41d4-...)"
+              placeholder="Enter your order ID"
               className="pl-10 font-mono text-xs"
             />
           </div>
@@ -65,11 +66,6 @@ export default function OrdersIndexPage() {
             Track Live <ArrowRight className="h-4 w-4" />
           </Button>
         </form>
-        <p className="mt-3 text-[11px] text-neutral-400">
-          Note: The backend currently provides <code>GET /api/orders/&#123;id&#125;</code> without a
-          list-all endpoint, so recent orders shown below are hydrated live from IDs created or
-          opened in this browser.
-        </p>
       </Card>
 
       {!user ? (
@@ -79,7 +75,7 @@ export default function OrdersIndexPage() {
             Sign in to view your orders
           </h2>
           <p className="mt-1 text-sm text-neutral-500">
-            Order details and live SSE tracking streams require JWT authentication.
+            Sign in to see your recent orders and track active deliveries.
           </p>
           <Link href="/login?next=/orders" className="mt-5 inline-block">
             <Button>Sign In</Button>
@@ -128,10 +124,18 @@ export default function OrdersIndexPage() {
             No orders tracked in this browser yet
           </h3>
           <p className="mt-1 text-sm text-neutral-500">
-            Place an order or paste an Order UUID above to open real-time tracking.
+            Place an order or enter an order ID above to follow your delivery live.
           </p>
         </Card>
       )}
     </div>
+  );
+}
+
+export default function OrdersIndexPage() {
+  return (
+    <RoleGuard allowedRoles={["CUSTOMER"]} requireAuth={false}>
+      <OrdersIndexContent />
+    </RoleGuard>
   );
 }

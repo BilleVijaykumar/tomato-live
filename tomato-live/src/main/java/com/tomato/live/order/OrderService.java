@@ -144,6 +144,9 @@ public class OrderService {
         OrderStatus from = order.getStatus();
         OrderStatus to = request.status();
 
+        // Authorize actor role & ownership BEFORE validating transition so unauthorized callers
+        // always receive 403 Forbidden instead of leaking order state via 409 Conflict.
+        authorizeOrderActor(order, to, user);
         OrderStateMachine.assertCanTransition(from, to);
         authorizeStatusTransition(order, from, to, user);
 
@@ -208,6 +211,37 @@ public class OrderService {
             return;
         }
         throw ApiException.forbidden("FORBIDDEN", "You do not have access to this order");
+    }
+
+    private void authorizeOrderActor(Order order, OrderStatus to, AuthenticatedUser user) {
+        if (user.isAdmin()) {
+            return;
+        }
+        switch (to) {
+            case ACCEPTED, READY -> {
+                if (!user.hasRole(Role.RESTAURANT) || !order.getRestaurantId().equals(user.effectiveActorId())) {
+                    throw ApiException.forbidden("FORBIDDEN",
+                            "Only the restaurant owning this order or ADMIN can mark it " + to);
+                }
+            }
+            case PICKED_UP, DELIVERED -> {
+                if (!user.hasRole(Role.RIDER) || !user.effectiveActorId().equals(order.getAssignedRiderId())) {
+                    throw ApiException.forbidden("FORBIDDEN",
+                            "Only the assigned rider or ADMIN can mark this order " + to);
+                }
+            }
+            case CANCELLED -> {
+                boolean isCustomerOwner = user.hasRole(Role.CUSTOMER)
+                        && order.getCustomerId().equals(user.userId());
+                boolean isRestaurantOwner = user.hasRole(Role.RESTAURANT)
+                        && order.getRestaurantId().equals(user.effectiveActorId());
+                if (!isCustomerOwner && !isRestaurantOwner) {
+                    throw ApiException.forbidden("FORBIDDEN",
+                            "You are not authorized to cancel this order");
+                }
+            }
+            default -> throw ApiException.forbidden("FORBIDDEN", "Unauthorized transition");
+        }
     }
 
     private void authorizeStatusTransition(Order order, OrderStatus from, OrderStatus to, AuthenticatedUser user) {

@@ -13,7 +13,6 @@ import {
   Loader2,
   RefreshCw,
   Search,
-  Store,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { getTrackedOrderIds, rememberOrderId } from "@/lib/order-store";
@@ -26,11 +25,12 @@ import {
   ORDER_STATUS_META,
 } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
+import { RoleGuard } from "@/components/auth/role-guard";
 import { Badge, Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export default function RestaurantDashboardPage() {
+function RestaurantDashboardContent() {
   const { user, loading } = useAuth();
   const queryClient = useQueryClient();
   const [orderLookupId, setOrderLookupId] = useState("");
@@ -50,7 +50,7 @@ export default function RestaurantDashboardPage() {
 
   const ordersQuery = useQuery<OrderResponse[]>({
     queryKey: ["restaurant-orders", trackedIds.join(","), user?.userId],
-    enabled: Boolean(user && (user.role === "RESTAURANT" || user.role === "ADMIN") && trackedIds.length > 0),
+    enabled: Boolean(user && user.role === "RESTAURANT" && trackedIds.length > 0),
     queryFn: async () => {
       const results = await Promise.allSettled(trackedIds.map((id) => api.orders.getById(id)));
       return results
@@ -62,8 +62,7 @@ export default function RestaurantDashboardPage() {
 
   const allLoadedOrders = ordersQuery.data ?? [];
   const orders = useMemo(() => {
-    if (!user) return [];
-    if (user.role === "ADMIN") return allLoadedOrders;
+    if (!user || user.role !== "RESTAURANT") return [];
     return allLoadedOrders.filter((o) => o.restaurant_id === user.actorId);
   }, [allLoadedOrders, user]);
 
@@ -111,8 +110,8 @@ export default function RestaurantDashboardPage() {
       const apiErr = err instanceof ApiError ? err : null;
       const msg =
         apiErr?.code === "PAYMENT_REQUIRED"
-          ? "Payment has not succeeded yet. The backend requires a verified payment.succeeded webhook before accepting this order."
-          : apiErr?.message ?? "Transition failed.";
+          ? "Payment has not been completed yet. Please wait for the customer to finish payment before accepting."
+          : apiErr?.message ?? "Could not update order status. Please try again.";
       setActionError(msg);
       toast.error(msg);
     } finally {
@@ -122,22 +121,8 @@ export default function RestaurantDashboardPage() {
 
   if (loading) return <div className="p-16 text-center text-sm text-neutral-400">Loading...</div>;
 
-  if (!user || (user.role !== "RESTAURANT" && user.role !== "ADMIN")) {
-    return (
-      <div className="mx-auto max-w-lg px-4 py-20 text-center">
-        <Store className="mx-auto h-12 w-12 text-[#f04438]" />
-        <h1 className="mt-4 font-display text-2xl font-extrabold text-[#171717]">
-          Restaurant Console
-        </h1>
-        <p className="mt-2 text-sm text-neutral-500">
-          Sign in with a <strong>RESTAURANT</strong> or <strong>ADMIN</strong> account to accept
-          orders and mark them READY for dispatch.
-        </p>
-        <Link href="/login?next=/restaurant" className="mt-6 inline-block">
-          <Button>Sign In as Restaurant</Button>
-        </Link>
-      </div>
-    );
+  if (!user || user.role !== "RESTAURANT") {
+    return null;
   }
 
   const profile = restaurantProfileQuery.data;
@@ -152,9 +137,8 @@ export default function RestaurantDashboardPage() {
           <h1 className="mt-1 font-display text-3xl font-extrabold text-[#171717]">
             {profile?.name || "Restaurant Dashboard"}
           </h1>
-          <p className="mt-1 text-xs font-mono text-neutral-500">
-            Restaurant ID: {user.actorId}
-            {profile ? ` • Avg prep: ${profile.avgPrepMinutes} min • ${profile.open ? "Open" : "Closed"}` : ""}
+          <p className="mt-1 text-xs text-neutral-500">
+            {profile ? `Avg prep time: ${profile.avgPrepMinutes} min • ${profile.open ? "Open" : "Closed"}` : "Manage incoming orders and kitchen status"}
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void ordersQuery.refetch()}>
@@ -165,25 +149,25 @@ export default function RestaurantDashboardPage() {
       {/* KPIs */}
       <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="p-5">
-          <p className="text-xs font-semibold text-neutral-500">Incoming (PLACED)</p>
+          <p className="text-xs font-semibold text-neutral-500">New Orders</p>
           <p className="mt-2 flex items-center gap-2 font-display text-3xl font-extrabold text-[#171717]">
             <Clock className="h-6 w-6 text-amber-500" /> {stats.incoming}
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-xs font-semibold text-neutral-500">Preparing (ACCEPTED)</p>
+          <p className="text-xs font-semibold text-neutral-500">Preparing</p>
           <p className="mt-2 flex items-center gap-2 font-display text-3xl font-extrabold text-[#171717]">
             <ChefHat className="h-6 w-6 text-sky-500" /> {stats.preparing}
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-xs font-semibold text-neutral-500">Ready for Dispatch</p>
+          <p className="text-xs font-semibold text-neutral-500">Ready for Pickup</p>
           <p className="mt-2 flex items-center gap-2 font-display text-3xl font-extrabold text-[#171717]">
             <CheckCircle2 className="h-6 w-6 text-[#16a34a]" /> {stats.ready}
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-xs font-semibold text-neutral-500">Paid Revenue (Loaded)</p>
+          <p className="text-xs font-semibold text-neutral-500">Paid Revenue</p>
           <p className="mt-2 flex items-center gap-1 font-display text-3xl font-extrabold text-[#171717]">
             <IndianRupee className="h-6 w-6 text-[#f04438]" />
             {stats.revenue.toLocaleString("en-IN")}
@@ -205,30 +189,24 @@ export default function RestaurantDashboardPage() {
             <Input
               value={orderLookupId}
               onChange={(e) => setOrderLookupId(e.target.value)}
-              placeholder="Load incoming order UUID via GET /api/orders/{id}..."
+              placeholder="Find an order by Order ID..."
               className="pl-10 font-mono text-xs"
             />
           </div>
           <Button type="submit">Load Order</Button>
         </form>
-        <p className="mt-2.5 text-[11px] text-neutral-400">
-          Backend note: <code>GET /api/orders</code> (list-by-restaurant) is not exposed yet, so
-          this console automatically tracks orders belonging to your restaurant ID created or loaded
-          in this browser.
-        </p>
       </Card>
 
       {/* Orders List */}
-      <div className="mt-6 space-y-3">
+      <div id="orders" className="mt-6 scroll-mt-24 space-y-3">
         {orders.length === 0 ? (
           <Card className="p-12 text-center">
             <ChefHat className="mx-auto h-10 w-10 text-neutral-300" />
             <p className="mt-3 text-sm font-semibold text-neutral-700">
-              No orders loaded for this restaurant yet
+              No orders right now
             </p>
             <p className="mt-1 text-xs text-neutral-500">
-              Paste an order UUID above or place an order targeting restaurant ID{" "}
-              <code className="rounded bg-neutral-100 px-1">{user.actorId}</code>.
+              New customer orders will appear here. You can also load an order by ID above.
             </p>
           </Card>
         ) : (
@@ -263,8 +241,8 @@ export default function RestaurantDashboardPage() {
                       ` • ${order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}`}
                   </p>
                   {order.assigned_rider_id && (
-                    <p className="font-mono text-[11px] text-neutral-500">
-                      Assigned Rider: {order.assigned_rider_id}
+                    <p className="text-[11px] text-neutral-500">
+                      Delivery Partner: {formatShortId(order.assigned_rider_id)}
                     </p>
                   )}
                 </div>
@@ -288,7 +266,7 @@ export default function RestaurantDashboardPage() {
                       onClick={() => void transition(order.id, "READY")}
                     >
                       {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      Mark READY (Dispatch)
+                      Mark Ready for Pickup
                     </Button>
                   )}
                   {(order.status === "PLACED" ||
@@ -315,5 +293,13 @@ export default function RestaurantDashboardPage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function RestaurantDashboardPage() {
+  return (
+    <RoleGuard allowedRoles={["RESTAURANT"]}>
+      <RestaurantDashboardContent />
+    </RoleGuard>
   );
 }

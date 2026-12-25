@@ -66,4 +66,30 @@ public class OrderController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok(orderService.getOrderHistory(id, user));
     }
+
+    @GetMapping("/{id}/status")
+    @Operation(summary = "Get current order status and dispatch diagnostics")
+    public ResponseEntity<java.util.Map<String, Object>> getOrderStatus(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        OrderDtos.OrderResponse order = orderService.getOrder(id, user);
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("id", order.id());
+        body.put("status", order.status());
+        body.put("payment_status", order.paymentStatus());
+        body.put("assigned_rider_id", order.assignedRiderId());
+        body.put("estimated_eta_minutes", order.estimatedEtaMinutes());
+        body.put("dispatch_failure_reason", order.dispatchFailureReason());
+        body.put("dispatch_attempts", order.dispatchAttempts());
+        return ResponseEntity.ok(body);
+    }
+
+    @PostMapping("/{id}/ready")
+    @Operation(summary = "Mark an ACCEPTED order READY for pickup and trigger async dispatch")
+    public ResponseEntity<OrderDtos.OrderResponse> markReady(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok(orderService.updateStatus(
+                id, new OrderDtos.UpdateOrderStatusRequest(OrderStatus.READY, "Marked ready for pickup"), user));
+    }
 }

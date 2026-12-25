@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowRight,
@@ -18,12 +18,15 @@ import {
 import { FOOD_CATEGORIES, HERO_IMAGE, POPULAR_DISHES } from "@/lib/catalog";
 import { formatCurrency } from "@/lib/utils";
 import { useRestaurants } from "@/hooks/use-restaurants";
+import { useAuth } from "@/components/providers/auth-provider";
+import { homeRouteForRole } from "@/components/auth/role-guard";
 import { RestaurantCard } from "@/components/shared/restaurant-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/card";
 
 export default function HomePage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const [searchQuery, setSearchQuery] = useState("");
   const {
     restaurants,
@@ -34,6 +37,18 @@ export default function HomePage() {
     isLoading,
     refetch,
   } = useRestaurants();
+
+  const isNonCustomer = Boolean(user && (user.role === "RESTAURANT" || user.role === "RIDER"));
+
+  useEffect(() => {
+    if (!authLoading && isNonCustomer && user) {
+      router.replace(homeRouteForRole(user.role));
+    }
+  }, [authLoading, isNonCustomer, user, router]);
+
+  if (!authLoading && isNonCustomer) {
+    return null;
+  }
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -61,7 +76,7 @@ export default function HomePage() {
           >
             <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-md">
               <span className="h-2 w-2 rounded-full bg-[#16a34a] animate-pulse" />
-              Live GPS rider tracking • Sub-second dispatch
+              Live delivery tracking • Fast pickup
             </span>
 
             <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl">
@@ -69,8 +84,8 @@ export default function HomePage() {
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-neutral-300 sm:text-lg">
-              Order from top city kitchens with instant Kafka-backed rider dispatch, real-time
-              Server-Sent Events maps, and AI support grounded in live telemetry.
+              Order from top city kitchens, follow your delivery partner on a live map, and get
+              accurate arrival updates every step of the way.
             </p>
 
             {/* Search Bar */}
@@ -95,13 +110,13 @@ export default function HomePage() {
             {/* Quick Trust Pills */}
             <div className="mt-8 flex flex-wrap items-center gap-6 text-xs font-medium text-neutral-300">
               <span className="inline-flex items-center gap-1.5">
-                <Zap className="h-4 w-4 text-[#f04438]" /> Nearest-rider dispatch
+                <Zap className="h-4 w-4 text-[#f04438]" /> Fast rider matching
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Navigation className="h-4 w-4 text-[#16a34a]" /> 5-second live GPS pings
+                <Navigation className="h-4 w-4 text-[#16a34a]" /> Real-time map updates
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-sky-400" /> HMAC verified payments
+                <ShieldCheck className="h-4 w-4 text-sky-400" /> Safe & secure payments
               </span>
             </div>
           </motion.div>
@@ -153,16 +168,11 @@ export default function HomePage() {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="font-display text-2xl font-extrabold text-[#171717]">
-                {source === "live" ? "Live Restaurants" : "Featured Restaurants"}
+                Featured Restaurants
               </h2>
               {source === "unauthenticated" && (
                 <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                  Preview catalog — sign in to load live kitchens
-                </span>
-              )}
-              {source === "live" && (
-                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                  Connected to live backend
+                  Sign in to order live
                 </span>
               )}
             </div>
@@ -180,10 +190,9 @@ export default function HomePage() {
         {source === "error" && (
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800">
             <div>
-              <p className="font-bold">Could not load live restaurants from the backend</p>
+              <p className="font-bold">We couldn&apos;t load restaurants right now</p>
               <p className="mt-0.5 text-xs text-red-700">
-                {errorMessage}
-                {errorStatus ? ` (HTTP ${errorStatus})` : ""}
+                {errorMessage || "Please try again shortly."}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -202,13 +211,13 @@ export default function HomePage() {
         {source === "empty" && (
           <div className="mt-6 rounded-2xl border border-dashed border-neutral-300 bg-white p-8 text-center">
             <p className="font-display text-base font-bold text-[#171717]">
-              No live restaurants registered in the backend yet
+              No restaurants available yet
             </p>
             <p className="mt-1 text-xs text-neutral-500">
-              Register a Restaurant Owner account or create a restaurant via the Restaurant Console to accept live orders.
+              Check back soon or partner with us by creating a restaurant account.
             </p>
             <Link href="/register" className="mt-4 inline-block">
-              <Button size="sm">Register a Restaurant</Button>
+              <Button size="sm">Partner With Us</Button>
             </Link>
           </div>
         )}
@@ -303,8 +312,8 @@ export default function HomePage() {
               Zero delivery fee on live orders.
             </h3>
             <p className="mt-2 max-w-md text-sm text-red-100">
-              Enjoy exact menu pricing with zero hidden fees while our Kafka dispatch engine matches
-              the nearest rider in seconds.
+              Enjoy transparent menu pricing with free delivery on your next order from participating
+              local kitchens.
             </p>
             <Link href="/restaurants" className="mt-6 inline-block">
               <Button variant="dark" className="rounded-full px-6">
@@ -315,14 +324,14 @@ export default function HomePage() {
 
           <div className="relative overflow-hidden rounded-3xl bg-[#171717] p-8 text-white shadow-xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-300">
-              <Sparkles className="h-3.5 w-3.5" /> Powered by Live Telemetry
+              <Sparkles className="h-3.5 w-3.5" /> Real-Time Updates
             </span>
             <h3 className="mt-4 font-display text-2xl font-extrabold sm:text-3xl">
               Track every turn in real time.
             </h3>
             <p className="mt-2 max-w-md text-sm text-neutral-300">
-              Subscribe to your order&apos;s SSE stream for live rider coordinates, dynamic ETAs,
-              and grounded answers from Tomato AI Assistant.
+              Follow your delivery partner on the map, see updated arrival times, and ask our AI
+              Assistant for instant order help.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link href="/orders">
@@ -330,9 +339,9 @@ export default function HomePage() {
                   <Clock className="h-4 w-4" /> Track an Order
                 </Button>
               </Link>
-              <Link href="/rider">
+              <Link href="/restaurants">
                 <Button variant="outline" className="rounded-full border-white/20 bg-transparent text-white hover:bg-white/10">
-                  Open Rider Hub
+                  Order Now
                 </Button>
               </Link>
             </div>

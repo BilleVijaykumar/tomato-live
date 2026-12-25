@@ -19,11 +19,12 @@ import { enrichRestaurant } from "@/lib/catalog";
 import { useRestaurants } from "@/hooks/use-restaurants";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useCart } from "@/components/providers/cart-provider";
+import { RoleGuard } from "@/components/auth/role-guard";
 import { formatCurrency, isUuid } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, Skeleton } from "@/components/ui/card";
 
-export default function RestaurantDetailPage() {
+function RestaurantDetailContent() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const { restaurants, showcaseRestaurants, isLoading } = useRestaurants();
@@ -112,7 +113,7 @@ export default function RestaurantDetailPage() {
               </span>
               {restaurant.isShowcaseFallback && (
                 <span className="rounded-full bg-white/20 px-3 py-0.5 text-[11px] font-semibold backdrop-blur-sm">
-                  Preview catalog — sign in with real backend kitchen to place orders
+                  Sample menu — sign in to order
                 </span>
               )}
             </div>
@@ -121,7 +122,7 @@ export default function RestaurantDetailPage() {
             </h1>
             <p className="mt-1 flex items-center gap-1.5 text-sm text-neutral-200">
               <MapPin className="h-4 w-4 text-[#f04438]" />
-              {restaurant.address || `${restaurant.lat.toFixed(4)}, ${restaurant.lng.toFixed(4)}`}
+              {restaurant.address || "Nearby delivery area"}
             </p>
           </div>
           <div className="flex items-center gap-4 rounded-2xl bg-white/15 px-5 py-3 backdrop-blur-md">
@@ -149,15 +150,8 @@ export default function RestaurantDetailPage() {
         </div>
       </div>
 
-      {/* Menu Notice */}
-      <p className="mt-4 text-xs text-neutral-500">
-        Menu items are displayed from our curated catalog; orders are submitted directly to{" "}
-        <code className="rounded bg-neutral-100 px-1.5 py-0.5 text-[11px]">POST /api/orders</code>{" "}
-        with exact computed item totals.
-      </p>
-
       {/* Main Content */}
-      <div className="mt-6 grid gap-8 lg:grid-cols-3">
+      <div className="mt-8 grid gap-8 lg:grid-cols-3">
         <div className="lg:col-span-2">
           {/* Category Tabs */}
           <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
@@ -331,5 +325,13 @@ export default function RestaurantDetailPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RestaurantDetailPage() {
+  return (
+    <RoleGuard allowedRoles={["CUSTOMER"]} requireAuth={false}>
+      <RestaurantDetailContent />
+    </RoleGuard>
   );
 }

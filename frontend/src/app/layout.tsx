@@ -23,7 +23,7 @@ const plusJakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "Tomato Live — Real-Time Food Delivery",
   description:
-    "Order from top restaurants with live rider GPS tracking, dynamic ETAs, and AI-grounded customer support.",
+    "Order freshly prepared food from top local restaurants with live delivery tracking and instant order support.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

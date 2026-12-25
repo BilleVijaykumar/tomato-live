@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { Flame, Loader2, ShieldCheck } from "lucide-react";
+import { Flame, Loader2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/components/providers/auth-provider";
+import { homeRouteForRole, resolveSafeNextPath } from "@/components/auth/role-guard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,8 +26,14 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next");
-  const { login } = useAuth();
+  const { user, loading, login } = useAuth();
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!loading && user && !submitting) {
+      router.replace(resolveSafeNextPath(nextPath, user.role));
+    }
+  }, [loading, user, submitting, nextPath, router]);
 
   const {
     register,
@@ -39,17 +46,7 @@ function LoginForm() {
     try {
       const user = await login(values.email, values.password);
       toast.success(`Welcome back, ${user.name || user.email}!`);
-      if (nextPath) {
-        router.push(nextPath);
-      } else if (user.role === "RESTAURANT") {
-        router.push("/restaurant");
-      } else if (user.role === "RIDER") {
-        router.push("/rider");
-      } else if (user.role === "ADMIN") {
-        router.push("/admin");
-      } else {
-        router.push("/");
-      }
+      router.replace(resolveSafeNextPath(nextPath, user.role));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Invalid email or password.");
     } finally {
@@ -68,7 +65,7 @@ function LoginForm() {
             Sign in to Tomato Live
           </h1>
           <p className="mt-1 text-sm text-neutral-500">
-            Access live ordering, tracking, and role dashboards
+            Access live ordering, tracking, and your account
           </p>
         </div>
 
@@ -94,11 +91,6 @@ function LoginForm() {
             Sign In
           </Button>
         </form>
-
-        <div className="mt-5 flex items-center gap-2 rounded-xl bg-[#f0fdf4] px-3 py-2 text-[11px] text-[#15803d]">
-          <ShieldCheck className="h-4 w-4 shrink-0" />
-          JWT tokens are stored securely inside an <code>HttpOnly</code> cookie.
-        </div>
 
         <p className="mt-6 text-center text-sm text-neutral-500">
           Don&apos;t have an account?{" "}

@@ -81,16 +81,27 @@ public class DispatchService {
 
         Restaurant restaurant = restaurantRepository.findById(order.getRestaurantId()).orElse(null);
         if (restaurant == null) {
+            recordDispatchFailure(order, "RESTAURANT_NOT_FOUND");
             log.warn("Cannot dispatch orderId={} because restaurantId={} was not found", orderId, order.getRestaurantId());
+            return Optional.empty();
+        }
+        if (!GeoUtils.isValidCoordinates(restaurant.getLat(), restaurant.getLng())) {
+            recordDispatchFailure(order, "INVALID_RESTAURANT_LOCATION");
+            log.warn("Cannot dispatch orderId={} because restaurantId={} has invalid coordinates", orderId, restaurant.getId());
             return Optional.empty();
         }
 
         Set<UUID> excludedRiders = offerRepository.findExcludedRiderIdsForOrder(orderId);
-        CandidateSelection selection = selectBestRider(order, restaurant, excludedRiders, now);
-        if (selection == null) {
-            log.debug("No eligible rider currently available for orderId={}", orderId);
+        SelectionOutcome outcome = selectBestRider(order, restaurant, excludedRiders, now);
+        if (outcome.selection == null) {
+            recordDispatchFailure(order, outcome.failureReason);
+            log.debug("No eligible rider currently available for orderId={} reason={}", orderId, outcome.failureReason);
             return Optional.empty();
         }
+
+        CandidateSelection selection = outcome.selection;
+        order.setDispatchFailureReason(null);
+        order.setDispatchAttempts(order.getDispatchAttempts() + 1);
 
         Instant expiresAt = now.plusSeconds(properties.getDispatch().getOfferTimeoutSeconds());
         DeliveryOffer offer = DeliveryOffer.builder()
@@ -196,6 +207,14 @@ public class DispatchService {
                         "Order has already been assigned to another rider"), false);
             }
 
+            if (!rider.isAvailable()) {
+                offer.setStatus(OfferStatus.CANCELLED);
+                offer.setRespondedAt(now);
+                order.setDispatchFailureReason("RIDER_BECAME_UNAVAILABLE");
+                return AcceptOutcome.error(ApiException.conflict("RIDER_UNAVAILABLE",
+                        "Rider is currently unavailable; order is being reassigned"), true);
+            }
+
             if (rider.getActiveOrderCount() >= rider.getCapacity()) {
                 return AcceptOutcome.error(ApiException.conflict("RIDER_CAPACITY_EXCEEDED",
                         "Rider is already at maximum capacity (" + rider.getCapacity() + ")"), false);
@@ -206,6 +225,7 @@ public class DispatchService {
             offer.setRespondedAt(now);
             order.setAssignedRiderId(rider.getId());
             order.setAssignedAt(now);
+            order.setDispatchFailureReason(null);
             rider.setActiveOrderCount(rider.getActiveOrderCount() + 1);
 
             offerRepository.cancelOtherPendingOffers(order.getId(), offer.getId(), now);
@@ -261,25 +281,33 @@ public class DispatchService {
         }
     }
 
-    private CandidateSelection selectBestRider(Order order, Restaurant restaurant,
-                                               Set<UUID> excludedRiders, Instant now) {
-        double initialRadius = properties.getDispatch().getRadiusKm();
-        double maxRadius = properties.getDispatch().getMaxRadiusKm();
+    private SelectionOutcome selectBestRider(Order order, Restaurant restaurant,
+                                             Set<UUID> excludedRiders, Instant now) {
+        List<Double> configuredRadii = properties.getDispatch().getSearchRadiiKm();
+        List<Double> radii = (configuredRadii != null && !configuredRadii.isEmpty())
+                ? configuredRadii.stream().filter(r -> r != null && r > 0).sorted().toList()
+                : List.of(properties.getDispatch().getRadiusKm(), properties.getDispatch().getMaxRadiusKm());
         int limit = properties.getDispatch().getMaxCandidatesPerWave();
 
-        CandidateSelection candidate = findBestInRadius(order, restaurant, initialRadius, limit, excludedRiders, now);
-        if (candidate == null && maxRadius > initialRadius) {
-            candidate = findBestInRadius(order, restaurant, maxRadius, limit, excludedRiders, now);
+        String lastFailure = "NO_RIDERS_WITHIN_RADIUS";
+        for (double radiusKm : radii) {
+            SelectionOutcome attempt = findBestInRadius(order, restaurant, radiusKm, limit, excludedRiders, now);
+            if (attempt.selection != null) {
+                return attempt;
+            }
+            if (attempt.failureReason != null) {
+                lastFailure = attempt.failureReason;
+            }
         }
-        return candidate;
+        return new SelectionOutcome(null, lastFailure);
     }
 
-    private CandidateSelection findBestInRadius(Order order, Restaurant restaurant, double radiusKm,
-                                                int limit, Set<UUID> excludedRiders, Instant now) {
+    private SelectionOutcome findBestInRadius(Order order, Restaurant restaurant, double radiusKm,
+                                              int limit, Set<UUID> excludedRiders, Instant now) {
         List<LocationDtos.NearbyRider> nearby = locationStore.findNearbyOnlineRiders(
                 restaurant.getLat(), restaurant.getLng(), radiusKm, limit, now);
         if (nearby.isEmpty()) {
-            return null;
+            return new SelectionOutcome(null, "NO_RIDERS_WITHIN_RADIUS");
         }
 
         Map<UUID, Double> distanceByRider = new HashMap<>();
@@ -289,26 +317,40 @@ public class DispatchService {
             }
         }
         if (distanceByRider.isEmpty()) {
-            return null;
+            return new SelectionOutcome(null, "ALL_RIDERS_EXCLUDED");
         }
 
         List<Rider> eligible = riderRepository.findEligibleByIds(distanceByRider.keySet());
         if (eligible.isEmpty()) {
-            return null;
+            return new SelectionOutcome(null, "ALL_RIDERS_FULL_CAPACITY_OR_UNAVAILABLE");
         }
 
         // Balance parallel dispatches away from riders who already have pending offers
+        List<UUID> eligibleIds = eligible.stream().map(Rider::getId).toList();
         Map<UUID, Long> pendingCounts = new HashMap<>();
-        for (Object[] row : offerRepository.countActivePendingOffersByRider(
-                eligible.stream().map(Rider::getId).toList(), now)) {
+        for (Object[] row : offerRepository.countActivePendingOffersByRider(eligibleIds, now)) {
             pendingCounts.put((UUID) row[0], (Long) row[1]);
+        }
+
+        // Batch-load active orders for busy riders (avoids N+1 queries)
+        List<UUID> busyRiderIds = eligible.stream()
+                .filter(r -> r.getActiveOrderCount() > 0)
+                .map(Rider::getId)
+                .toList();
+        Map<UUID, List<Order>> activeOrdersByRider = new HashMap<>();
+        if (!busyRiderIds.isEmpty()) {
+            for (Order active : orderRepository.findActiveOrdersForRiders(busyRiderIds)) {
+                activeOrdersByRider
+                        .computeIfAbsent(active.getAssignedRiderId(), k -> new java.util.ArrayList<>())
+                        .add(active);
+            }
         }
 
         double batchRadius = properties.getDispatch().getBatchRadiusKm();
         long pendingDemand = orderRepository.countPendingDemand();
         boolean highSurge = pendingDemand >= Math.max(10, eligible.size());
 
-        return eligible.stream()
+        CandidateSelection best = eligible.stream()
                 .map(rider -> {
                     double dist = distanceByRider.getOrDefault(rider.getId(), Double.MAX_VALUE);
                     long pending = pendingCounts.getOrDefault(rider.getId(), 0L);
@@ -316,8 +358,7 @@ public class DispatchService {
                     double score = dist + (pending * 1.5); // spread load under concurrent waves
 
                     if (rider.getActiveOrderCount() > 0) {
-                        // Bonus: evaluate batch compatibility with rider's existing active order(s)
-                        List<Order> activeOrders = orderRepository.findActiveOrdersForRider(rider.getId());
+                        List<Order> activeOrders = activeOrdersByRider.getOrDefault(rider.getId(), List.of());
                         boolean nearSameRoute = activeOrders.stream().anyMatch(active -> {
                             double dropDist = GeoUtils.distanceKm(
                                     active.getDeliveryLat(), active.getDeliveryLng(),
@@ -333,8 +374,17 @@ public class DispatchService {
                     }
                     return new CandidateSelection(rider, dist, batched, score);
                 })
-                .min(Comparator.comparingDouble(c -> c.score))
+                // Deterministic tie-breaker: rider UUID ascending when scores are equal
+                .min(Comparator.comparingDouble((CandidateSelection c) -> c.score)
+                        .thenComparing(c -> c.rider.getId()))
                 .orElse(null);
+
+        return new SelectionOutcome(best, best == null ? "NO_ELIGIBLE_RIDER" : null);
+    }
+
+    private void recordDispatchFailure(Order order, String reason) {
+        order.setDispatchFailureReason(reason);
+        order.setDispatchAttempts(order.getDispatchAttempts() + 1);
     }
 
     private void dispatchOrderAsyncTrigger(UUID orderId) {
@@ -348,6 +398,9 @@ public class DispatchService {
     }
 
     private record CandidateSelection(Rider rider, double distanceKm, boolean batched, double score) {
+    }
+
+    private record SelectionOutcome(CandidateSelection selection, String failureReason) {
     }
 
     private record AcceptOutcome(OfferDtos.AcceptOfferResponse response, ApiException error, boolean shouldRedispatch) {

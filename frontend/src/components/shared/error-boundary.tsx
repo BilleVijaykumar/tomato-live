@@ -25,7 +25,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             Something went wrong
           </h2>
           <p className="mt-2 text-sm text-neutral-600">
-            {this.state.message || "An unexpected interface error occurred."}
+            We hit an unexpected issue displaying this page. Please try reloading.
           </p>
           <Button
             className="mt-6"

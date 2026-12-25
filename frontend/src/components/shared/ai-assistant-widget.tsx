@@ -9,7 +9,6 @@ import {
   Loader2,
   Send,
   Sparkles,
-  Wrench,
   X,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
@@ -44,7 +43,7 @@ export function AiAssistantWidget() {
       id: "welcome",
       role: "assistant",
       content:
-        "Hi! I'm Tomato AI Assistant. Every answer I give is grounded in live backend order, rider location, and dispatch data — never guessed. Share an Order ID and ask a question!",
+        "Hi! I'm Tomato AI Assistant. Select a recent order or paste your Order ID to ask about its status, location, or arrival time.",
     },
   ]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -72,7 +71,7 @@ export function AiAssistantWidget() {
         {
           id: `a-${Date.now()}`,
           role: "assistant",
-          content: "Please sign in first so I can securely look up your order via POST /api/support/ask.",
+          content: "Please sign in first so I can check your order status for you.",
           error: true,
         },
       ]);
@@ -111,6 +110,10 @@ export function AiAssistantWidget() {
     } finally {
       setSending(false);
     }
+  }
+
+  if (user && user.role !== "CUSTOMER") {
+    return null;
   }
 
   return (
@@ -152,7 +155,7 @@ export function AiAssistantWidget() {
                   </h3>
                   <p className="flex items-center gap-1 text-[11px] text-emerald-400">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    Grounded in live order tools
+                    Live order support
                   </p>
                 </div>
               </div>
@@ -175,7 +178,7 @@ export function AiAssistantWidget() {
                 <input
                   value={orderId}
                   onChange={(e) => setOrderId(e.target.value)}
-                  placeholder="Paste UUID..."
+                  placeholder="Enter your order ID..."
                   className="h-8 w-full rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-mono text-[#171717] focus:border-[#f04438] focus:outline-none"
                 />
                 {recentIds.length > 0 && (
@@ -222,12 +225,12 @@ export function AiAssistantWidget() {
                         <div className="flex flex-wrap gap-1.5">
                           {msg.meta.grounded && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3 w-3" /> Grounded
+                              <CheckCircle2 className="h-3 w-3" /> Live update
                             </span>
                           )}
                           {msg.meta.status && (
                             <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-neutral-700 border border-neutral-200">
-                              {msg.meta.status}
+                              {msg.meta.status.replaceAll("_", " ")}
                             </span>
                           )}
                           {msg.meta.delay_reason && msg.meta.delay_reason !== "NONE" && (
@@ -242,12 +245,6 @@ export function AiAssistantWidget() {
                             </span>
                           )}
                         </div>
-                        {msg.meta.tools_used && msg.meta.tools_used.length > 0 && (
-                          <p className="flex items-center gap-1 text-neutral-500">
-                            <Wrench className="h-2.5 w-2.5" />
-                            Tools: {msg.meta.tools_used.join(", ")}
-                          </p>
-                        )}
                       </div>
                     )}
                   </div>
@@ -256,7 +253,7 @@ export function AiAssistantWidget() {
               {sending && (
                 <div className="flex items-center gap-2 text-xs text-neutral-500">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f04438]" />
-                  Checking live backend order tools...
+                  Checking your order...
                 </div>
               )}
             </div>

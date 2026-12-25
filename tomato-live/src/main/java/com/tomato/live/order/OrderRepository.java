@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +24,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     @Query("SELECT o FROM Order o WHERE o.assignedRiderId = :riderId AND o.status IN ('READY', 'PICKED_UP')")
     List<Order> findActiveOrdersForRider(@Param("riderId") UUID riderId);
+
+    @Query("SELECT o FROM Order o WHERE o.assignedRiderId IN :riderIds AND o.status IN ('READY', 'PICKED_UP')")
+    List<Order> findActiveOrdersForRiders(@Param("riderIds") Collection<UUID> riderIds);
 
     long countByStatus(OrderStatus status);
 

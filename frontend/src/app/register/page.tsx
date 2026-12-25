@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -11,6 +11,7 @@ import { Bike, Flame, Loader2, Store, User } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
+import { homeRouteForRole } from "@/components/auth/role-guard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -34,8 +35,14 @@ const ROLES = [
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { register: registerAccount } = useAuth();
+  const { user, loading, register: registerAccount } = useAuth();
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!loading && user && !submitting) {
+      router.replace(homeRouteForRole(user.role));
+    }
+  }, [loading, user, submitting, router]);
 
   const {
     register,
@@ -62,9 +69,7 @@ export default function RegisterPage() {
         capacity: values.role === "RIDER" ? values.capacity : undefined,
       });
       toast.success("Account created successfully!");
-      if (user.role === "RESTAURANT") router.push("/restaurant");
-      else if (user.role === "RIDER") router.push("/rider");
-      else router.push("/");
+      router.replace(homeRouteForRole(user.role));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Registration failed.");
     } finally {
@@ -83,7 +88,7 @@ export default function RegisterPage() {
             Create your account
           </h1>
           <p className="mt-1 text-sm text-neutral-500">
-            Admin accounts cannot be self-assigned through public registration.
+            Choose how you&apos;d like to use Tomato Live.
           </p>
         </div>
 

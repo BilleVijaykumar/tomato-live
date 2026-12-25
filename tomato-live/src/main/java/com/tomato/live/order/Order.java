@@ -114,6 +114,13 @@ public class Order extends BaseEntity {
     @Column(name = "estimated_eta_minutes")
     private Integer estimatedEtaMinutes;
 
+    @Column(name = "dispatch_failure_reason", length = 120)
+    private String dispatchFailureReason;
+
+    @Column(name = "dispatch_attempts", nullable = false)
+    @Builder.Default
+    private int dispatchAttempts = 0;
+
     @Version
     private Long version;
 }

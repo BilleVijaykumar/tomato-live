@@ -15,6 +15,11 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.Optional;
 
+/**
+ * Isolated approximate ETA calculation service.
+ * Uses straight-line Haversine distance multiplied by a configurable road-distance multiplier
+ * and divided by average city speed (no external paid routing API required).
+ */
 @Service
 @RequiredArgsConstructor
 public class EtaService {
@@ -31,15 +36,21 @@ public class EtaService {
         if (order.getStatus() == OrderStatus.CANCELLED) {
             return new EtaEstimate(null, null, null, null);
         }
+        if (!GeoUtils.isValidCoordinates(order.getDeliveryLat(), order.getDeliveryLng())) {
+            return new EtaEstimate(null, null, null, null);
+        }
 
         double speedKmh = Math.max(5.0, properties.getEta().getAverageSpeedKmh());
+        double roadMultiplier = Math.max(1.0, properties.getEta().getRoadDistanceMultiplier());
         int surgePenalty = computeSurgePenaltyMinutes();
-        int pickupBuffer = properties.getEta().getPickupBufferMinutes();
+        int pickupBuffer = Math.max(0, properties.getEta().getPickupBufferMinutes());
 
         Restaurant restaurant = restaurantRepository.findById(order.getRestaurantId()).orElse(null);
-        double restLat = restaurant != null ? restaurant.getLat() : order.getDeliveryLat();
-        double restLng = restaurant != null ? restaurant.getLng() : order.getDeliveryLng();
-        int prepMinutes = restaurant != null ? restaurant.getAvgPrepMinutes() : 12;
+        boolean hasValidRestaurantCoords = restaurant != null
+                && GeoUtils.isValidCoordinates(restaurant.getLat(), restaurant.getLng());
+        double restLat = hasValidRestaurantCoords ? restaurant.getLat() : order.getDeliveryLat();
+        double restLng = hasValidRestaurantCoords ? restaurant.getLng() : order.getDeliveryLng();
+        int prepMinutes = restaurant != null ? Math.max(0, restaurant.getAvgPrepMinutes()) : 12;
 
         Double riderLat = overrideRiderLat;
         Double riderLng = overrideRiderLng;
@@ -51,22 +62,27 @@ public class EtaService {
                 riderLng = coord.get().lng();
             }
         }
-
-        double restToDropKm = GeoUtils.distanceKm(restLat, restLng, order.getDeliveryLat(), order.getDeliveryLng());
-
-        if (order.getStatus() == OrderStatus.PICKED_UP) {
-            double remainingKm = riderLat != null
-                    ? GeoUtils.distanceKm(riderLat, riderLng, order.getDeliveryLat(), order.getDeliveryLng())
-                    : restToDropKm;
-            int eta = Math.max(1, (int) Math.ceil((remainingKm / speedKmh) * 60.0));
-            return new EtaEstimate(eta, GeoUtils.round(remainingKm, 2), riderLat, riderLng);
+        if (riderLat != null && !GeoUtils.isValidCoordinates(riderLat, riderLng)) {
+            riderLat = null;
+            riderLng = null;
         }
 
-        double riderToRestKm = riderLat != null
-                ? GeoUtils.distanceKm(riderLat, riderLng, restLat, restLng)
-                : 1.5; // default nominal rider approach distance until assigned
+        double restToDropRoadKm = GeoUtils.distanceKm(restLat, restLng, order.getDeliveryLat(), order.getDeliveryLng())
+                * roadMultiplier;
 
-        double travelMinutes = ((riderToRestKm + restToDropKm) / speedKmh) * 60.0;
+        if (order.getStatus() == OrderStatus.PICKED_UP) {
+            double remainingRoadKm = riderLat != null
+                    ? GeoUtils.distanceKm(riderLat, riderLng, order.getDeliveryLat(), order.getDeliveryLng()) * roadMultiplier
+                    : restToDropRoadKm;
+            int eta = Math.max(1, (int) Math.ceil((remainingRoadKm / speedKmh) * 60.0));
+            return new EtaEstimate(eta, GeoUtils.round(remainingRoadKm, 2), riderLat, riderLng);
+        }
+
+        double riderToRestRoadKm = riderLat != null
+                ? GeoUtils.distanceKm(riderLat, riderLng, restLat, restLng) * roadMultiplier
+                : 1.5 * roadMultiplier; // nominal approach distance until assigned
+
+        double travelMinutes = ((riderToRestRoadKm + restToDropRoadKm) / speedKmh) * 60.0;
         double remainingPrep = switch (order.getStatus()) {
             case PLACED -> prepMinutes;
             case ACCEPTED -> Math.max(3, prepMinutes * 0.6);
@@ -75,7 +91,7 @@ public class EtaService {
         };
 
         int eta = Math.max(1, (int) Math.ceil(remainingPrep + travelMinutes + pickupBuffer + surgePenalty));
-        double totalRemainingKm = riderLat != null ? riderToRestKm + restToDropKm : restToDropKm;
+        double totalRemainingKm = riderLat != null ? riderToRestRoadKm + restToDropRoadKm : restToDropRoadKm;
         return new EtaEstimate(eta, GeoUtils.round(totalRemainingKm, 2), riderLat, riderLng);
     }
 

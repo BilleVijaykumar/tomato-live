@@ -27,6 +27,7 @@ import { rememberOrderId } from "@/lib/order-store";
 import type { OrderResponse, OrderStatus, RestaurantResponse, TrackingEvent } from "@/lib/types";
 import { cn, formatCurrency, formatShortId, formatTimeAgo, ORDER_STATUS_META } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
+import { RoleGuard } from "@/components/auth/role-guard";
 import { Badge, Card, Skeleton } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
@@ -67,7 +68,7 @@ function statusRank(status: OrderStatus): number {
   }
 }
 
-export default function OrderTrackingPage() {
+function OrderTrackingContent() {
   const { id } = useParams<{ id: string }>();
   const { user, loading: authLoading } = useAuth();
   const queryClient = useQueryClient();
@@ -162,7 +163,7 @@ export default function OrderTrackingPage() {
         order_id: orderQuery.data.id,
         amount: Number(orderQuery.data.total),
       });
-      toast.success("Mock payment webhook processed!");
+      toast.success("Payment confirmed!");
       await queryClient.invalidateQueries({ queryKey: ["order", id] });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Mock payment failed.");
@@ -188,7 +189,7 @@ export default function OrderTrackingPage() {
           Sign in required
         </h1>
         <p className="mt-2 text-sm text-neutral-500">
-          Live tracking streams are authorized per customer, restaurant, rider, or admin.
+          Please sign in to view your order and live delivery tracking.
         </p>
         <Link href={`/login?next=/orders/${id}`} className="mt-6 inline-block">
           <Button>Sign In to Track</Button>
@@ -223,16 +224,25 @@ export default function OrderTrackingPage() {
   const riderId = liveRiderId ?? order.assigned_rider_id ?? null;
   const canCancel =
     (currentStatus === "PLACED" || currentStatus === "ACCEPTED") &&
-    (user.role === "CUSTOMER" || user.role === "RESTAURANT" || user.role === "ADMIN");
+    (user.role === "CUSTOMER" || user.role === "RESTAURANT");
+
+  const backHref =
+    user.role === "RESTAURANT" ? "/restaurant" : user.role === "RIDER" ? "/rider" : "/orders";
+  const backLabel =
+    user.role === "RESTAURANT"
+      ? "Back to dashboard"
+      : user.role === "RIDER"
+      ? "Back to deliveries"
+      : "All orders";
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <Link
-          href="/orders"
+          href={backHref}
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-neutral-600 hover:text-[#171717]"
         >
-          <ArrowLeft className="h-4 w-4" /> All orders
+          <ArrowLeft className="h-4 w-4" /> {backLabel}
         </Link>
 
         {/* Live SSE Connection Pill */}
@@ -250,12 +260,12 @@ export default function OrderTrackingPage() {
         >
           <Radio className={cn("h-3.5 w-3.5", sseState === "live" && "animate-pulse")} />
           {sseState === "live"
-            ? "SSE Live Connected"
+            ? "Live Updates Active"
             : sseState === "connecting"
-            ? "Connecting to stream..."
+            ? "Connecting..."
             : sseState === "closed"
-            ? "Stream completed"
-            : "Stream disconnected (retrying)"}
+            ? "Order Complete"
+            : "Reconnecting..."}
         </span>
       </div>
 
@@ -275,7 +285,6 @@ export default function OrderTrackingPage() {
             <h1 className="mt-3 font-display text-2xl font-extrabold sm:text-3xl">
               {statusMeta.description}
             </h1>
-            <p className="mt-1.5 text-xs text-neutral-400 font-mono">{order.id}</p>
           </div>
 
           <div className="flex items-center gap-5 rounded-2xl bg-white/10 px-6 py-4 backdrop-blur-md shrink-0">
@@ -315,15 +324,15 @@ export default function OrderTrackingPage() {
       {order.payment_status !== "SUCCEEDED" && currentStatus === "PLACED" && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
           <div className="text-xs text-amber-900">
-            <p className="font-bold">Payment Status: {order.payment_status}</p>
+            <p className="font-bold">Payment Pending</p>
             <p className="mt-0.5">
-              Restaurant acceptance is blocked until the signed payment webhook confirms{" "}
-              <strong>{formatCurrency(order.total)}</strong>.
+              Complete payment of <strong>{formatCurrency(order.total)}</strong> so the restaurant
+              can begin preparing your order.
             </p>
           </div>
           <Button size="sm" variant="fresh" onClick={handleMockPayment} disabled={paying}>
             {paying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CreditCard className="h-3.5 w-3.5" />}
-            Confirm Mock Payment (Dev)
+            Complete Test Payment
           </Button>
         </div>
       )}
@@ -356,11 +365,11 @@ export default function OrderTrackingPage() {
                 </span>
               </div>
               {liveRiderPos ? (
-                <span className="font-mono text-[11px]">
-                  Rider GPS: {liveRiderPos.lat.toFixed(5)}, {liveRiderPos.lng.toFixed(5)}
+                <span className="text-[11px] font-medium text-[#16a34a]">
+                  Live location updating
                 </span>
               ) : (
-                <span className="text-[11px]">Awaiting live rider GPS ping</span>
+                <span className="text-[11px]">Waiting for rider location</span>
               )}
             </div>
           </Card>
@@ -424,23 +433,26 @@ export default function OrderTrackingPage() {
 
         {/* Right Info Rail */}
         <div className="space-y-6">
-          {/* Rider Info (Strictly Real API Data) */}
+          {/* Delivery Partner */}
           <Card className="p-5">
             <h3 className="flex items-center gap-2 font-display text-sm font-bold text-[#171717]">
-              <Bike className="h-4 w-4 text-[#f04438]" /> Assigned Rider
+              <Bike className="h-4 w-4 text-[#f04438]" /> Delivery Partner
             </h3>
             {riderId ? (
-              <div className="mt-3 space-y-2 text-xs">
-                <p className="font-mono font-semibold text-[#171717] break-all">{riderId}</p>
+              <div className="mt-3 space-y-1.5 text-xs">
+                <p className="font-semibold text-[#171717]">
+                  Partner {formatShortId(riderId)}
+                </p>
                 <p className="text-neutral-500">
-                  Rider name & phone are not exposed to customers by the current backend API. Live
-                  coordinates stream over SSE when the rider is online.
+                  {liveRiderPos
+                    ? "Your delivery partner is on the move. Track them live on the map."
+                    : "Assigned and heading to pick up your order."}
                 </p>
               </div>
             ) : (
               <p className="mt-3 text-xs text-neutral-500">
-                No rider assigned yet. Automatic Kafka dispatch starts as soon as the restaurant
-                marks the order <strong>READY</strong>.
+                We&apos;ll assign the nearest delivery partner as soon as your food is ready for
+                pickup.
               </p>
             )}
           </Card>
@@ -492,14 +504,14 @@ export default function OrderTrackingPage() {
             )}
           </Card>
 
-          {/* Live SSE Event Log */}
+          {/* Order Updates */}
           <Card className="p-5">
             <h3 className="font-display text-sm font-bold text-[#171717]">
-              Live SSE Stream ({events.length})
+              Order Updates
             </h3>
             <div className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1">
               {events.length === 0 ? (
-                <p className="text-xs text-neutral-400">Waiting for events from backend stream...</p>
+                <p className="text-xs text-neutral-400">Live updates will appear here automatically.</p>
               ) : (
                 events.map((ev, idx) => (
                   <div
@@ -507,13 +519,21 @@ export default function OrderTrackingPage() {
                     className="rounded-xl bg-[#fafaf8] border border-neutral-100 px-3 py-2 text-[11px]"
                   >
                     <div className="flex items-center justify-between font-semibold text-[#171717]">
-                      <span className="uppercase tracking-wide text-[#f04438]">{ev.event_type}</span>
+                      <span className="capitalize text-[#f04438]">
+                        {ev.event_type === "location"
+                          ? "Location updated"
+                          : ev.event_type === "rider_assigned"
+                          ? "Partner assigned"
+                          : ev.event_type === "snapshot"
+                          ? "Tracking started"
+                          : "Status updated"}
+                      </span>
                       <span className="text-neutral-400 font-normal">
                         {formatTimeAgo(ev.timestamp)}
                       </span>
                     </div>
                     <p className="mt-0.5 text-neutral-600">
-                      {ev.message || `Status: ${ev.status}`}
+                      {ev.message || ORDER_STATUS_META[ev.status]?.label || ev.status}
                       {typeof ev.eta_minutes === "number" ? ` • ETA ${ev.eta_minutes}m` : ""}
                     </p>
                   </div>
@@ -524,5 +544,13 @@ export default function OrderTrackingPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function OrderTrackingPage() {
+  return (
+    <RoleGuard allowedRoles={["CUSTOMER", "RESTAURANT", "RIDER"]}>
+      <OrderTrackingContent />
+    </RoleGuard>
   );
 }

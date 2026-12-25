@@ -15,8 +15,8 @@ export function Footer() {
             </span>
           </div>
           <p className="mt-4 max-w-sm text-sm leading-relaxed text-neutral-400">
-            Real-time food delivery powered by Spring Boot, Redis GEO, Apache Kafka dispatch workers,
-            and Server-Sent Events live rider tracking.
+            Order from your favorite neighborhood kitchens and follow every delivery live to your
+            doorstep.
           </p>
         </div>
         <div>
@@ -26,24 +26,24 @@ export function Footer() {
           <ul className="mt-4 space-y-2.5 text-sm">
             <li><Link href="/restaurants" className="hover:text-white transition">Browse Restaurants</Link></li>
             <li><Link href="/cart" className="hover:text-white transition">Cart & Checkout</Link></li>
-            <li><Link href="/orders" className="hover:text-white transition">Track Live Order</Link></li>
+            <li><Link href="/orders" className="hover:text-white transition">Track Order</Link></li>
           </ul>
         </div>
         <div>
           <h4 className="text-xs font-semibold uppercase tracking-widest text-neutral-500">
-            Operations
+            Partners
           </h4>
           <ul className="mt-4 space-y-2.5 text-sm">
-            <li><Link href="/restaurant" className="hover:text-white transition">Restaurant Console</Link></li>
-            <li><Link href="/rider" className="hover:text-white transition">Rider Hub</Link></li>
-            <li><Link href="/admin" className="hover:text-white transition">Admin Dashboard</Link></li>
+            <li><Link href="/register" className="hover:text-white transition">Join as Restaurant</Link></li>
+            <li><Link href="/register" className="hover:text-white transition">Deliver with Us</Link></li>
+            <li><Link href="/login" className="hover:text-white transition">Partner Sign In</Link></li>
           </ul>
         </div>
       </div>
       <div className="border-t border-white/10">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-5 text-xs text-neutral-500 sm:flex-row sm:px-6">
-          <span>© {new Date().getFullYear()} Tomato Live. Built for India AI Open Round 2.</span>
-          <span>Live SSE • Redis GEO • Kafka Dispatch • Grounded AI Support</span>
+          <span>© {new Date().getFullYear()} Tomato Live. All rights reserved.</span>
+          <span>Fresh food • Live tracking • 24/7 Order Support</span>
         </div>
       </div>
     </footer>

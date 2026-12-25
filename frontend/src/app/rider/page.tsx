@@ -27,11 +27,12 @@ import {
 import type { OrderResponse } from "@/lib/types";
 import { formatCurrency, formatShortId, ORDER_STATUS_META } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
+import { RoleGuard } from "@/components/auth/role-guard";
 import { Badge, Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export default function RiderDashboardPage() {
+function RiderDashboardContent() {
   const { user, loading } = useAuth();
   const queryClient = useQueryClient();
   const riderId = user?.actorId ?? "";
@@ -52,14 +53,14 @@ export default function RiderDashboardPage() {
 
   const riderQuery = useQuery({
     queryKey: ["rider-profile", riderId],
-    enabled: Boolean(user && (user.role === "RIDER" || user.role === "ADMIN") && riderId),
+    enabled: Boolean(user && user.role === "RIDER" && riderId),
     queryFn: () => api.riders.getById(riderId),
     refetchInterval: 5000,
   });
 
   const offersQuery = useQuery({
     queryKey: ["rider-offers", riderId],
-    enabled: Boolean(user && (user.role === "RIDER" || user.role === "ADMIN") && riderId),
+    enabled: Boolean(user && user.role === "RIDER" && riderId),
     queryFn: () => api.riders.getOffers(riderId),
     refetchInterval: 3000,
   });
@@ -212,19 +213,7 @@ export default function RiderDashboardPage() {
   if (loading) return <div className="p-16 text-center text-sm text-neutral-400">Loading...</div>;
 
   if (!user || user.role !== "RIDER") {
-    return (
-      <div className="mx-auto max-w-lg px-4 py-20 text-center">
-        <Bike className="mx-auto h-12 w-12 text-[#f04438]" />
-        <h1 className="mt-4 font-display text-2xl font-extrabold text-[#171717]">Rider Hub</h1>
-        <p className="mt-2 text-sm text-neutral-500">
-          Sign in with a <strong>RIDER</strong> account to stream live GPS locations every 5
-          seconds and accept delivery offers.
-        </p>
-        <Link href="/login?next=/rider" className="mt-6 inline-block">
-          <Button>Sign In as Rider</Button>
-        </Link>
-      </div>
-    );
+    return null;
   }
 
   const rider = riderQuery.data;
@@ -237,12 +226,14 @@ export default function RiderDashboardPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <span className="text-xs font-bold uppercase tracking-wider text-[#f04438]">
-            Rider Operations
+            Delivery Partner
           </span>
           <h1 className="mt-1 font-display text-3xl font-extrabold text-[#171717]">
-            {rider?.name || "Rider Hub"}
+            {rider?.name || "Delivery Partner Hub"}
           </h1>
-          <p className="mt-0.5 font-mono text-xs text-neutral-500">Rider ID: {riderId}</p>
+          <p className="mt-0.5 text-xs text-neutral-500">
+            Partner {formatShortId(riderId)}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -251,7 +242,7 @@ export default function RiderDashboardPage() {
             onClick={() => setStreamingGps((s) => !s)}
           >
             <Navigation className={streamingGps ? "h-4 w-4 animate-pulse" : "h-4 w-4"} />
-            {streamingGps ? "GPS Online (5s pings)" : "Go Online (Start GPS)"}
+            {streamingGps ? "Online — Sharing Location" : "Go Online"}
           </Button>
           <Button variant="outline" onClick={() => void toggleAvailability()}>
             <Power className="h-4 w-4" />
@@ -280,32 +271,32 @@ export default function RiderDashboardPage() {
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-xs font-semibold text-neutral-500">Active Carrying Load</p>
+          <p className="text-xs font-semibold text-neutral-500">Active Deliveries</p>
           <p className="mt-2 font-display text-2xl font-extrabold text-[#171717]">
             {rider ? `${rider.activeOrderCount} / ${rider.capacity}` : "—"}
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-xs font-semibold text-neutral-500">Last Live GPS Ping</p>
-          <p className="mt-2 flex items-center gap-1.5 font-mono text-xs font-semibold text-[#171717]">
+          <p className="text-xs font-semibold text-neutral-500">Location Status</p>
+          <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold text-[#171717]">
             <MapPin className="h-4 w-4 text-[#f04438]" />
             {lastCoords
-              ? `${lastCoords.lat.toFixed(5)}, ${lastCoords.lng.toFixed(5)}`
+              ? "Location updated"
               : rider?.lat && rider?.lng
-              ? `${rider.lat.toFixed(5)}, ${rider.lng.toFixed(5)}`
-              : "No ping yet"}
+              ? "Last known location saved"
+              : "Waiting for location"}
           </p>
         </Card>
       </div>
 
       {/* Delivery Offers */}
-      <section className="mt-8">
+      <section id="offers" className="mt-8 scroll-mt-24">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-xl font-bold text-[#171717]">
             Available Delivery Offers ({offers.length})
           </h2>
           <Button size="sm" variant="ghost" onClick={() => void offersQuery.refetch()}>
-            <RefreshCw className="h-4 w-4" /> Poll now
+            <RefreshCw className="h-4 w-4" /> Refresh
           </Button>
         </div>
 
@@ -314,7 +305,7 @@ export default function RiderDashboardPage() {
             <Bike className="mx-auto h-10 w-10 text-neutral-300" />
             <p className="mt-3 text-sm font-semibold text-neutral-700">No pending offers</p>
             <p className="mt-1 text-xs text-neutral-500">
-              Keep GPS online to be selected by the nearest-rider Kafka dispatch engine.
+              Stay online to receive nearby delivery requests automatically.
             </p>
           </Card>
         ) : (
@@ -330,7 +321,7 @@ export default function RiderDashboardPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <Badge className="border-[#fecdca] bg-[#fef3f2] text-[#d92d20]">
-                        New Dispatch Offer
+                        New Delivery Request
                       </Badge>
                       <h3 className="mt-2 font-mono text-sm font-bold text-[#171717]">
                         Order {formatShortId(offer.order_id)}
@@ -372,7 +363,7 @@ export default function RiderDashboardPage() {
       </section>
 
       {/* Active Deliveries */}
-      <section className="mt-10">
+      <section id="active" className="mt-10 scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-xl font-bold text-[#171717]">
             Active Deliveries ({activeOrders.length})
@@ -383,7 +374,7 @@ export default function RiderDashboardPage() {
               <Input
                 value={orderLookupId}
                 onChange={(e) => setOrderLookupId(e.target.value)}
-                placeholder="Load assigned Order UUID..."
+                placeholder="Find assigned order ID..."
                 className="h-9 w-64 pl-8 font-mono text-xs"
               />
             </div>
@@ -460,5 +451,13 @@ export default function RiderDashboardPage() {
         )}
       </section>
     </div>
+  );
+}
+
+export default function RiderDashboardPage() {
+  return (
+    <RoleGuard allowedRoles={["RIDER"]}>
+      <RiderDashboardContent />
+    </RoleGuard>
   );
 }

@@ -5,6 +5,8 @@ import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 @Component
 @ConfigurationProperties(prefix = "tomato")
 @Getter
@@ -31,12 +33,14 @@ public class AppProperties {
     @Getter
     @Setter
     public static class Dispatch {
+        private List<Double> searchRadiiKm = List.of(2.0, 5.0, 10.0);
         private double radiusKm = 5.0;
         private double maxRadiusKm = 15.0;
         private double batchRadiusKm = 2.0;
         private int offerTimeoutSeconds = 30;
         private long sweepIntervalMs = 2000;
         private String kafkaTopic = "tomato.order.dispatch";
+        private String dlqTopic = "tomato.order.dispatch.dlq";
         private String consumerGroup = "tomato-dispatch-workers";
         private boolean kafkaEnabled = true;
         private int maxCandidatesPerWave = 50;
@@ -47,6 +51,8 @@ public class AppProperties {
     public static class Location {
         private int offlineThresholdSeconds = 60;
         private long cleanupIntervalMs = 15000;
+        private double maxRealisticSpeedKmh = 160.0;
+        private double minJumpCheckDistanceKm = 0.5;
         private String geoKey = "riders:geo";
         private String lastSeenKey = "riders:last_seen";
         private String metaPrefix = "riders:meta:";
@@ -85,6 +91,7 @@ public class AppProperties {
     @Setter
     public static class Eta {
         private double averageSpeedKmh = 24.0;
+        private double roadDistanceMultiplier = 1.3;
         private int pickupBufferMinutes = 3;
         private int surgePenaltyPerOrderMinutes = 1;
         private int maxSurgePenaltyMinutes = 10;

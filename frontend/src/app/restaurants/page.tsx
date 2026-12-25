@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { AlertCircle, RefreshCw, Search, SlidersHorizontal, Star, Store, X } from "lucide-react";
 import { useRestaurants } from "@/hooks/use-restaurants";
 import { RestaurantCard } from "@/components/shared/restaurant-card";
+import { RoleGuard } from "@/components/auth/role-guard";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -19,14 +20,12 @@ function RestaurantsContent() {
 
   const {
     restaurants,
-    showcaseRestaurants,
     source,
     errorMessage,
     errorStatus,
     isLoading,
     refetch,
   } = useRestaurants();
-  const [showDemoPreview, setShowDemoPreview] = useState(false);
   const [query, setQuery] = useState(initialQuery);
   const [cuisine, setCuisine] = useState(
     CUISINES.includes(initialCuisine) ? initialCuisine : "All"
@@ -63,12 +62,12 @@ function RestaurantsContent() {
           <h1 className="font-display text-3xl font-extrabold text-[#171717]">Restaurants</h1>
           <p className="mt-1 text-sm text-neutral-500">
             {source === "live"
-              ? `${filtered.length} live backend restaurant(s) available for ordering`
+              ? `${filtered.length} restaurant(s) delivering near you`
               : source === "unauthenticated"
-              ? "Showing preview showcase kitchens (sign in to load live backend restaurants)."
+              ? "Sign in to order from restaurants near you."
               : source === "empty"
-              ? "No live restaurants exist in the backend database yet."
-              : "Could not load live restaurants from the backend."}
+              ? "No restaurants are open in this area yet."
+              : "We couldn't load restaurants right now."}
           </p>
         </div>
 
@@ -169,34 +168,26 @@ function RestaurantsContent() {
         </div>
       </div>
 
-      {/* Error / Empty Backend States */}
+      {/* Error / Empty States */}
       {source === "error" && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
           <div className="flex items-start gap-3">
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
             <div>
-              <p className="font-bold">Failed to fetch live restaurants (GET /api/restaurants)</p>
+              <p className="font-bold">We are unable to load restaurants right now</p>
               <p className="mt-0.5 text-xs text-red-700">
-                {errorMessage}
-                {errorStatus ? ` (HTTP ${errorStatus})` : ""}
+                {errorMessage || "Please try again shortly."}
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {errorStatus === 401 && (
               <Link href="/login?next=/restaurants">
-                <Button size="sm">Sign In Again</Button>
+                <Button size="sm">Sign In</Button>
               </Link>
             )}
             <Button size="sm" variant="outline" onClick={() => void refetch()}>
               <RefreshCw className="h-3.5 w-3.5" /> Retry
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setShowDemoPreview((s) => !s)}
-            >
-              {showDemoPreview ? "Hide Demo Preview" : "Browse Demo Preview"}
             </Button>
           </div>
         </div>
@@ -206,23 +197,15 @@ function RestaurantsContent() {
         <div className="mt-8 rounded-3xl border border-dashed border-neutral-300 bg-white p-12 text-center">
           <Store className="mx-auto h-10 w-10 text-neutral-300" />
           <h3 className="mt-4 font-display text-lg font-bold text-[#171717]">
-            No live restaurants in the backend yet
+            No restaurants available yet
           </h3>
           <p className="mx-auto mt-1 max-w-md text-sm text-neutral-500">
-            Your backend returned an empty list from <code>GET /api/restaurants</code>. Register a
-            Restaurant Owner account to add a real kitchen and accept live orders.
+            There are no open restaurants in this area right now. Please check back soon.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <Link href="/register">
-              <Button size="sm">Register a Restaurant</Button>
+              <Button size="sm">Partner With Us</Button>
             </Link>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setShowDemoPreview((s) => !s)}
-            >
-              {showDemoPreview ? "Hide Demo Preview" : "View Demo Preview"}
-            </Button>
           </div>
         </div>
       )}
@@ -255,33 +238,16 @@ function RestaurantsContent() {
           ))}
         </div>
       ) : null}
-
-      {/* Clearly Separated Demo Preview Section */}
-      {showDemoPreview && (source === "empty" || source === "error") && (
-        <section className="mt-12">
-          <div className="mb-4 flex items-center gap-2.5">
-            <h2 className="font-display text-xl font-bold text-[#171717]">
-              Demo Preview Kitchens
-            </h2>
-            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-              Preview only — not connected to checkout
-            </span>
-          </div>
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {showcaseRestaurants.map((r, i) => (
-              <RestaurantCard key={r.id} restaurant={r} index={i} />
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }
 
 export default function RestaurantsPage() {
   return (
-    <Suspense fallback={<div className="mx-auto max-w-7xl px-4 py-10 sm:px-6"><Skeleton className="h-96 w-full rounded-3xl" /></div>}>
-      <RestaurantsContent />
-    </Suspense>
+    <RoleGuard allowedRoles={["CUSTOMER"]} requireAuth={false}>
+      <Suspense fallback={<div className="mx-auto max-w-7xl px-4 py-10 sm:px-6"><Skeleton className="h-96 w-full rounded-3xl" /></div>}>
+        <RestaurantsContent />
+      </Suspense>
+    </RoleGuard>
   );
 }

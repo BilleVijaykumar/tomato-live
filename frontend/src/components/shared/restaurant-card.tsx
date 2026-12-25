@@ -62,7 +62,7 @@ export function RestaurantCard({
                 {restaurant.name}
               </h3>
               <p className="mt-0.5 truncate text-xs text-neutral-500">
-                {restaurant.cuisine} • {restaurant.address || "Live Dispatch Zone"}
+                {restaurant.cuisine} • {restaurant.address || "Nearby"}
               </p>
             </div>
             <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#16a34a] px-2 py-1 text-xs font-bold text-white">
