@@ -68,7 +68,7 @@ sudo systemctl reload nginx
 
 echo "=== [5/8] Testing HTTP-01 validation against Let's Encrypt STAGING (dry-run) ==="
 sudo certbot certonly \
-  --staging \
+  --dry-run  \
   --non-interactive \
   --agree-tos \
   --register-unsafely-without-email \
