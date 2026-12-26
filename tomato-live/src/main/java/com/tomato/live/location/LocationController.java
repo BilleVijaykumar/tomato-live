@@ -9,6 +9,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -45,5 +46,14 @@ public class LocationController {
         LocationDtos.RiderCoordinate coord = locationService.getRiderLocation(id)
                 .orElseThrow(() -> ApiException.notFound("RIDER_OFFLINE", "Rider is currently offline or has no location"));
         return ResponseEntity.ok(coord);
+    }
+
+    @DeleteMapping("/{id}/location")
+    @Operation(summary = "Mark a rider offline immediately and remove from nearby-rider GEO index")
+    public ResponseEntity<java.util.Map<String, Object>> goOffline(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        locationService.markOffline(id, user);
+        return ResponseEntity.ok(java.util.Map.of("rider_id", id, "online", false));
     }
 }

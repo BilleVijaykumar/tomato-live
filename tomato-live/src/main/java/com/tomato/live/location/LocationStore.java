@@ -14,6 +14,8 @@ public interface LocationStore {
 
     Optional<LocationDtos.RiderCoordinate> getRiderLocation(UUID riderId, Instant now);
 
+    void removeRider(UUID riderId);
+
     List<UUID> removeStaleRiders(Instant cutoff);
 
     long countOnlineRiders(Instant now);

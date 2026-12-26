@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -368,6 +369,93 @@ class DispatchEdgeCasesIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ILLEGAL_STATE_TRANSITION"));
         assertThat(riderRepository.findById(riderId).orElseThrow().getActiveOrderCount()).isEqualTo(0);
+    }
+
+    @Test
+    void indiranagarKoramangalaOfflineMatchingAndGoOfflineReassigns() throws Exception {
+        // Shared demo coordinates matching frontend CITY_LOCATIONS
+        final double INDIRANAGAR_LAT = 12.9716, INDIRANAGAR_LNG = 77.5946;
+        final double KORAMANGALA_LAT = 12.9352, KORAMANGALA_LNG = 77.6245;
+
+        JsonNode actors = createActors(3, 1, 1, 2);
+        String restId = actors.path("restaurants").get(0).path("id").asText();
+        String restToken = actors.path("restaurants").get(0).path("token").asText();
+        String custToken = actors.path("customers").get(0).path("token").asText();
+
+        String riderAId = actors.path("riders").get(0).path("id").asText(); // Indiranagar, Online, Available
+        String riderAToken = actors.path("riders").get(0).path("token").asText();
+        String riderBId = actors.path("riders").get(1).path("id").asText(); // Koramangala, Online, Available
+        String riderBToken = actors.path("riders").get(1).path("token").asText();
+        String riderCId = actors.path("riders").get(2).path("id").asText(); // Indiranagar, Offline
+        String riderCToken = actors.path("riders").get(2).path("token").asText();
+
+        ping(riderAId, riderAToken, INDIRANAGAR_LAT, INDIRANAGAR_LNG, null);
+        ping(riderBId, riderBToken, KORAMANGALA_LAT, KORAMANGALA_LNG, null);
+        // Rider C pings Indiranagar then explicitly goes OFFLINE immediately
+        ping(riderCId, riderCToken, INDIRANAGAR_LAT, INDIRANAGAR_LNG, null);
+        mockMvc.perform(delete("/api/riders/" + riderCId + "/location")
+                        .header("Authorization", "Bearer " + riderCToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.online").value(false));
+
+        // Verify Rider C is offline in DB
+        assertThat(riderRepository.findById(UUID.fromString(riderCId)).orElseThrow().isOnline()).isFalse();
+
+        // Customer places order with Indiranagar delivery address; restaurant accepts & marks READY
+        String orderId = createAcceptedOrder(custToken, restToken, restId, "350.00");
+        mockMvc.perform(post("/api/orders/" + orderId + "/ready")
+                        .header("Authorization", "Bearer " + restToken))
+                .andExpect(status().isOk());
+
+        // 1. Dispatch (async worker may already have run on READY) must pick Rider A (Indiranagar nearest), never Rider C (offline)
+        dispatchService.dispatchOrder(UUID.fromString(orderId));
+        DeliveryOffer firstOffer = offerRepository.findPendingOffersForOrder(UUID.fromString(orderId))
+                .stream().findFirst().orElseThrow();
+        assertThat(firstOffer.getRiderId()).isEqualTo(UUID.fromString(riderAId));
+
+        // Verify enriched offer payload on GET /api/riders/{id}/offers
+        mockMvc.perform(get("/api/riders/" + riderAId + "/offers")
+                        .header("Authorization", "Bearer " + riderAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offers[0].offer_id").value(firstOffer.getId().toString()))
+                .andExpect(jsonPath("$.offers[0].order_id").value(orderId))
+                .andExpect(jsonPath("$.offers[0].restaurant_name").isNotEmpty())
+                .andExpect(jsonPath("$.offers[0].order_total").value(350.00))
+                .andExpect(jsonPath("$.offers[0].delivery_distance_km").isNumber());
+
+        // 2. Rider A goes offline AFTER receiving offer -> accepting fails with 409 and cancels offer
+        mockMvc.perform(delete("/api/riders/" + riderAId + "/location")
+                        .header("Authorization", "Bearer " + riderAToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/riders/" + riderAId + "/offers/" + firstOffer.getId() + "/accept")
+                        .header("Authorization", "Bearer " + riderAToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RIDER_UNAVAILABLE"));
+
+        // 3. Next dispatch (async reassignment may already have run) must select Rider B (Koramangala, ~5.2 km, within 10 km max radius), never Rider C
+        dispatchService.dispatchOrder(UUID.fromString(orderId));
+        DeliveryOffer secondOffer = offerRepository.findPendingOffersForOrder(UUID.fromString(orderId))
+                .stream().findFirst().orElseThrow();
+        assertThat(secondOffer.getRiderId()).isEqualTo(UUID.fromString(riderBId));
+
+        // 4. Rider B accepts, picks up, and delivers
+        mockMvc.perform(post("/api/riders/" + riderBId + "/offers/" + secondOffer.getId() + "/accept")
+                        .header("Authorization", "Bearer " + riderBToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/orders/" + orderId + "/status")
+                        .header("Authorization", "Bearer " + riderBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"PICKED_UP\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/orders/" + orderId + "/status")
+                        .header("Authorization", "Bearer " + riderBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DELIVERED\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(riderRepository.findById(UUID.fromString(riderBId)).orElseThrow().getActiveOrderCount()).isZero();
+        assertThat(orderRepository.findById(UUID.fromString(orderId)).orElseThrow().getAssignedRiderId())
+                .isEqualTo(UUID.fromString(riderBId));
     }
 
     // --- helpers ---

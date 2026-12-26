@@ -55,6 +55,8 @@ export const HERO_IMAGE =
 export const CITY_LOCATIONS = [
   { label: "Indiranagar, Bengaluru", lat: 12.9716, lng: 77.5946 },
   { label: "Koramangala, Bengaluru", lat: 12.9352, lng: 77.6245 },
+  { label: "Whitefield, Bengaluru", lat: 12.9698, lng: 77.7500 },
+  { label: "Marathahalli, Bengaluru", lat: 12.9591, lng: 77.6974 },
   { label: "HSR Layout, Bengaluru", lat: 12.9116, lng: 77.6389 },
   { label: "MG Road, Bengaluru", lat: 12.9756, lng: 77.6066 },
   { label: "Bandra West, Mumbai", lat: 19.0596, lng: 72.8295 },

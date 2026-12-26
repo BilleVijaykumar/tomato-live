@@ -125,6 +125,16 @@ export interface OfferItem {
   distance_km: number;
   batched: boolean;
   expires_at: string;
+  restaurant_name?: string | null;
+  pickup_address?: string | null;
+  pickup_lat?: number | null;
+  pickup_lng?: number | null;
+  delivery_address?: string | null;
+  delivery_lat?: number | null;
+  delivery_lng?: number | null;
+  delivery_distance_km?: number | null;
+  estimated_eta_minutes?: number | null;
+  order_total?: number | null;
 }
 
 export interface RiderOffersResponse {

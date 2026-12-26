@@ -108,4 +108,14 @@ public class RiderLocationService {
     public Optional<LocationDtos.RiderCoordinate> getRiderLocation(UUID riderId) {
         return locationStore.getRiderLocation(riderId, Instant.now());
     }
+
+    public void markOffline(UUID riderId, AuthenticatedUser user) {
+        riderService.verifyRiderAccess(riderId, user);
+        if (!riderRepository.existsById(riderId)) {
+            throw ApiException.notFound("RIDER_NOT_FOUND", "Rider not found: " + riderId);
+        }
+        locationStore.removeRider(riderId);
+        jdbcTemplate.update("UPDATE riders SET online = false WHERE id = ?", riderId);
+        log.info("Rider {} explicitly went offline; removed from location store", riderId);
+    }
 }

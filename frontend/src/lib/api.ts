@@ -222,6 +222,10 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload),
       }),
+    goOffline: (id: string) =>
+      request<{ rider_id: string; online: boolean }>(`/api/backend/riders/${id}/location`, {
+        method: "DELETE",
+      }),
     getOffers: (id: string) => request<RiderOffersResponse>(`/api/backend/riders/${id}/offers`),
     acceptOffer: (riderId: string, offerId: string) =>
       request<AcceptOfferResponse>(`/api/backend/riders/${riderId}/offers/${offerId}/accept`, {

@@ -71,6 +71,11 @@ public class TestLocationStoreConfig {
         }
 
         @Override
+        public void removeRider(UUID riderId) {
+            store.remove(riderId);
+        }
+
+        @Override
         public List<UUID> removeStaleRiders(Instant cutoff) {
             List<UUID> removed = new ArrayList<>();
             store.entrySet().removeIf(entry -> {

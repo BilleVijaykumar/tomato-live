@@ -130,10 +130,43 @@ public class DispatchService {
     @Transactional(readOnly = true)
     public OfferDtos.RiderOffersResponse getPendingOffersForRider(UUID riderId, AuthenticatedUser user) {
         riderService.verifyRiderAccess(riderId, user);
-        List<OfferDtos.OfferItem> offers = offerRepository
-                .findActivePendingOffersForRider(riderId, Instant.now())
-                .stream()
-                .map(OfferDtos.OfferItem::from)
+        List<DeliveryOffer> pending = offerRepository
+                .findActivePendingOffersForRider(riderId, Instant.now());
+        if (pending.isEmpty()) {
+            return new OfferDtos.RiderOffersResponse(List.of());
+        }
+
+        // Batch-load orders and restaurants (avoids N+1 queries)
+        Set<UUID> orderIds = pending.stream().map(DeliveryOffer::getOrderId).collect(java.util.stream.Collectors.toSet());
+        Map<UUID, Order> ordersById = new HashMap<>();
+        Set<UUID> restaurantIds = new java.util.HashSet<>();
+        for (Order o : orderRepository.findAllById(orderIds)) {
+            ordersById.put(o.getId(), o);
+            restaurantIds.add(o.getRestaurantId());
+        }
+
+        Map<UUID, Restaurant> restaurantsById = new HashMap<>();
+        if (!restaurantIds.isEmpty()) {
+            for (Restaurant r : restaurantRepository.findAllById(restaurantIds)) {
+                restaurantsById.put(r.getId(), r);
+            }
+        }
+
+        List<OfferDtos.OfferItem> offers = pending.stream()
+                .map(offer -> {
+                    Order order = ordersById.get(offer.getOrderId());
+                    Restaurant restaurant = order != null ? restaurantsById.get(order.getRestaurantId()) : null;
+                    Double deliveryDistKm = null;
+                    if (order != null && restaurant != null
+                            && GeoUtils.isValidCoordinates(restaurant.getLat(), restaurant.getLng())
+                            && GeoUtils.isValidCoordinates(order.getDeliveryLat(), order.getDeliveryLng())) {
+                        deliveryDistKm = GeoUtils.round(
+                                GeoUtils.distanceKm(restaurant.getLat(), restaurant.getLng(),
+                                        order.getDeliveryLat(), order.getDeliveryLng()),
+                                2);
+                    }
+                    return OfferDtos.OfferItem.from(offer, order, restaurant, deliveryDistKm);
+                })
                 .toList();
         return new OfferDtos.RiderOffersResponse(offers);
     }
@@ -207,12 +240,14 @@ public class DispatchService {
                         "Order has already been assigned to another rider"), false);
             }
 
-            if (!rider.isAvailable()) {
+            if (!rider.isAvailable() || !rider.isOnline()) {
                 offer.setStatus(OfferStatus.CANCELLED);
                 offer.setRespondedAt(now);
-                order.setDispatchFailureReason("RIDER_BECAME_UNAVAILABLE");
+                order.setDispatchFailureReason(!rider.isOnline() ? "RIDER_WENT_OFFLINE" : "RIDER_BECAME_UNAVAILABLE");
                 return AcceptOutcome.error(ApiException.conflict("RIDER_UNAVAILABLE",
-                        "Rider is currently unavailable; order is being reassigned"), true);
+                        !rider.isOnline()
+                                ? "Rider is offline; order is being reassigned"
+                                : "Rider is currently unavailable; order is being reassigned"), true);
             }
 
             if (rider.getActiveOrderCount() >= rider.getCapacity()) {

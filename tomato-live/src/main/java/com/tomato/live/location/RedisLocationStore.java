@@ -113,6 +113,15 @@ public class RedisLocationStore implements LocationStore {
     }
 
     @Override
+    public void removeRider(UUID riderId) {
+        String geoKey = properties.getLocation().getGeoKey();
+        String lastSeenKey = properties.getLocation().getLastSeenKey();
+        String member = riderId.toString();
+        redisTemplate.opsForZSet().remove(lastSeenKey, member);
+        redisTemplate.opsForGeo().remove(geoKey, member);
+    }
+
+    @Override
     public List<UUID> removeStaleRiders(Instant cutoff) {
         String geoKey = properties.getLocation().getGeoKey();
         String lastSeenKey = properties.getLocation().getLastSeenKey();
